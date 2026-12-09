@@ -1,0 +1,48 @@
+package me.mpairwelauben.food.shared
+
+data class CartLine(val itemId: String, val name: String, val unitPrice: Ugx, val quantity: Int) {
+    val total: Ugx get() = unitPrice * quantity
+}
+
+/** An immutable cart. Every change returns a new cart, so the UI state and the saved copy can't drift. */
+data class Cart(val lines: List<CartLine> = emptyList()) {
+    val itemCount: Int get() = lines.sumOf { it.quantity }
+    val subtotal: Ugx get() = lines.fold(Ugx.ZERO) { sum, line -> sum + line.total }
+
+    fun quantityOf(itemId: String): Int = lines.find { it.itemId == itemId }?.quantity ?: 0
+
+    fun add(item: MenuItem): Cart {
+        val current = quantityOf(item.id)
+        if (!item.available || current >= MAX_QUANTITY) return this
+        val line = CartLine(item.id, item.name, item.price, current + 1)
+        return if (current == 0) Cart(lines + line) else Cart(lines.map { if (it.itemId == item.id) line else it })
+    }
+
+    fun increase(itemId: String): Cart =
+        Cart(lines.map { if (it.itemId == itemId && it.quantity < MAX_QUANTITY) it.copy(quantity = it.quantity + 1) else it })
+
+    fun removeOne(itemId: String): Cart = Cart(
+        lines.mapNotNull { line ->
+            when {
+                line.itemId != itemId -> line
+                line.quantity > 1 -> line.copy(quantity = line.quantity - 1)
+                else -> null
+            }
+        },
+    )
+
+    companion object {
+        const val MAX_QUANTITY = 20
+    }
+}
+
+data class PriceQuote(val subtotal: Ugx, val delivery: Ugx) {
+    val total: Ugx get() = subtotal + delivery
+}
+
+object Pricing {
+    val DELIVERY_FEE = Ugx(3_000)
+    val FREE_DELIVERY_FROM = Ugx(50_000)
+
+    fun quote(subtotal: Ugx) = PriceQuote(subtotal, if (subtotal >= FREE_DELIVERY_FROM) Ugx.ZERO else DELIVERY_FEE)
+}
