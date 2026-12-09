@@ -1,0 +1,162 @@
+package me.mpairwelauben.food.ui.cart
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import me.mpairwelauben.food.R
+import me.mpairwelauben.food.shared.CartLine
+import me.mpairwelauben.food.shared.Ugx
+import me.mpairwelauben.food.ui.ViewModels
+
+@Composable
+fun CartRoute(onBack: () -> Unit, onOrderPlaced: (String) -> Unit, viewModel: CartViewModel = viewModel(factory = ViewModels.cart)) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    LaunchedEffect(state.form.placedOrderId) {
+        state.form.placedOrderId?.let {
+            onOrderPlaced(it)
+            viewModel.onOrderOpened()
+        }
+    }
+    CartScreen(state, onBack, viewModel::increase, viewModel::removeOne, viewModel::onPhoneChange, viewModel::pay)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CartScreen(
+    state: CartUiState,
+    onBack: () -> Unit,
+    onIncrease: (String) -> Unit,
+    onRemove: (String) -> Unit,
+    onPhoneChange: (String) -> Unit,
+    onPay: () -> Unit,
+) {
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(stringResource(R.string.your_order)) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        if (state.cart.lines.isEmpty() && state.form.placedOrderId == null) {
+            Column(
+                Modifier.fillMaxSize().padding(padding).padding(24.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(stringResource(R.string.cart_empty))
+                TextButton(onClick = onBack) { Text(stringResource(R.string.back_to_menu)) }
+            }
+            return@Scaffold
+        }
+        LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = padding) {
+            items(state.cart.lines, key = { it.itemId }) { line -> CartLineRow(line, onIncrease, onRemove) }
+            item {
+                HorizontalDivider()
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    PriceRow(stringResource(R.string.subtotal), state.quote.subtotal)
+                    PriceRow(stringResource(R.string.delivery), state.quote.delivery)
+                    PriceRow(stringResource(R.string.total), state.quote.total, emphasised = true)
+                }
+            }
+            item { CheckoutForm(state, onPhoneChange, onPay) }
+        }
+    }
+}
+
+@Composable
+private fun CartLineRow(line: CartLine, onIncrease: (String) -> Unit, onRemove: (String) -> Unit) {
+    val removeLabel = stringResource(R.string.remove_one, line.name)
+    val addLabel = stringResource(R.string.add_one, line.name)
+    ListItem(
+        headlineContent = { Text(line.name) },
+        supportingContent = { Text("${line.quantity} × ${line.unitPrice.format()}") },
+        trailingContent = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { onRemove(line.itemId) }, Modifier.semantics { contentDescription = removeLabel }) { Text("−") }
+                Text("${line.quantity}")
+                TextButton(onClick = { onIncrease(line.itemId) }, Modifier.semantics { contentDescription = addLabel }) { Text("+") }
+            }
+        },
+    )
+}
+
+@Composable
+private fun PriceRow(label: String, amount: Ugx, emphasised: Boolean = false) {
+    val style = if (emphasised) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, style = style)
+        Text(if (amount == Ugx.ZERO) stringResource(R.string.free) else amount.format(), style = style)
+    }
+}
+
+@Composable
+private fun CheckoutForm(state: CartUiState, onPhoneChange: (String) -> Unit, onPay: () -> Unit) {
+    Column(Modifier.padding(16.dp)) {
+        OutlinedTextField(
+            value = state.form.phone,
+            onValueChange = onPhoneChange,
+            label = { Text(stringResource(R.string.mobile_money_number)) },
+            placeholder = { Text("0772 123 456") },
+            supportingText = { Text(state.form.error ?: state.network?.label ?: stringResource(R.string.phone_hint)) },
+            isError = state.form.error != null,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(8.dp))
+        Button(onClick = onPay, enabled = state.canPay, modifier = Modifier.fillMaxWidth()) {
+            if (state.form.paying) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            } else {
+                Text(stringResource(R.string.pay_amount, state.quote.total.format()))
+            }
+        }
+        Text(
+            stringResource(R.string.payment_prompt_note),
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+    }
+}

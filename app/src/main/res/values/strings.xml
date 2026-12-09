@@ -1,0 +1,45 @@
+<resources>
+    <string name="app_name">Food Order</string>
+    <string name="restaurant_name">Mama Rose\'s Kitchen</string>
+    <string name="refresh_menu">Refresh menu</string>
+    <string name="menu_updating">Updating menu…</string>
+    <string name="menu_fresh">Menu is up to date</string>
+    <string name="menu_offline">Offline</string>
+    <string name="menu_offline_saved">Offline · menu saved at %1$s</string>
+    <string name="menu_unavailable">The menu couldn\'t load and there is no saved copy yet. Connect to the internet and try again.</string>
+    <string name="try_again">Try again</string>
+    <string name="sold_out">Sold out</string>
+    <string name="add">Add</string>
+    <string name="add_one">Add one %1$s</string>
+    <string name="remove_one">Remove one %1$s</string>
+    <plurals name="cart_summary">
+        <item quantity="one">%1$d item · %2$s</item>
+        <item quantity="other">%1$d items · %2$s</item>
+    </plurals>
+    <string name="view_cart">View cart</string>
+    <string name="your_order">Your order</string>
+    <string name="back">Back</string>
+    <string name="cart_empty">Your cart is empty.</string>
+    <string name="back_to_menu">Back to menu</string>
+    <string name="subtotal">Subtotal</string>
+    <string name="delivery">Delivery</string>
+    <string name="total">Total</string>
+    <string name="free">Free</string>
+    <string name="mobile_money_number">Mobile money number</string>
+    <string name="phone_hint">MTN MoMo or Airtel Money</string>
+    <string name="pay_amount">Pay %1$s</string>
+    <string name="payment_prompt_note">You\'ll get a prompt on your phone to approve the payment with your PIN.</string>
+    <string name="order_status">Order status</string>
+    <string name="status_awaiting_payment">Approve the payment on your phone</string>
+    <string name="status_paid">Payment received</string>
+    <string name="status_preparing">The kitchen is preparing your food</string>
+    <string name="status_out_for_delivery">Your rider is on the way</string>
+    <string name="status_delivered">Delivered. Enjoy your meal</string>
+    <string name="status_payment_failed">The payment was declined</string>
+    <string name="status_cancelled">The order was cancelled</string>
+    <string name="no_money_taken">No money was taken. You can place the order again from the menu.</string>
+    <string name="paid_total">Total %1$s</string>
+    <string name="tracking_live">Live updates</string>
+    <string name="tracking_connecting">Connecting…</string>
+    <string name="tracking_offline">Offline · retrying in %1$ds</string>
+</resources>
