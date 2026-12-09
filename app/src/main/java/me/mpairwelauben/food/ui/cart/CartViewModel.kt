@@ -15,6 +15,7 @@ import me.mpairwelauben.food.domain.PlaceOrderUseCase
 import me.mpairwelauben.food.shared.Cart
 import me.mpairwelauben.food.shared.MobileMoneyNetwork
 import me.mpairwelauben.food.shared.MobileMoneyNumber
+import me.mpairwelauben.food.shared.PlacedOrder
 import me.mpairwelauben.food.shared.PriceQuote
 import me.mpairwelauben.food.shared.Pricing
 
@@ -22,7 +23,7 @@ data class CheckoutForm(
     val phone: String = "",
     val paying: Boolean = false,
     val error: String? = null,
-    val placedOrderId: String? = null,
+    val placedOrder: PlacedOrder? = null,
 )
 
 data class CartUiState(
@@ -59,7 +60,7 @@ class CartViewModel(private val cart: CartRepository, private val placeOrder: Pl
             val result = placeOrder(form.value.phone)
             form.update {
                 when (result) {
-                    is CheckoutResult.Placed -> it.copy(paying = false, placedOrderId = result.order.id)
+                    is CheckoutResult.Placed -> it.copy(paying = false, placedOrder = result.placed)
                     is CheckoutResult.Failed -> it.copy(paying = false, error = result.message)
                     CheckoutResult.Unreachable -> it.copy(
                         paying = false,
@@ -71,5 +72,5 @@ class CartViewModel(private val cart: CartRepository, private val placeOrder: Pl
     }
 
     /** The screen calls this after navigating to the order, so going back doesn't navigate again. */
-    fun onOrderOpened() = form.update { it.copy(placedOrderId = null) }
+    fun onOrderOpened() = form.update { it.copy(placedOrder = null) }
 }

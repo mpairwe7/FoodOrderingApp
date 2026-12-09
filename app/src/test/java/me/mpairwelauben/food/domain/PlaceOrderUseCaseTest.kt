@@ -10,7 +10,7 @@ import kotlinx.coroutines.test.runTest
 import me.mpairwelauben.food.data.FakeFoodDao
 import me.mpairwelauben.food.data.RoomCartRepository
 import me.mpairwelauben.food.shared.InMemoryFoodBackend
-import me.mpairwelauben.food.shared.Order
+import me.mpairwelauben.food.shared.PlacedOrder
 import me.mpairwelauben.food.shared.PlaceOrderRequest
 import me.mpairwelauben.food.shared.SampleMenu
 import me.mpairwelauben.food.shared.Tracking
@@ -19,7 +19,7 @@ import org.junit.Test
 
 class PlaceOrderUseCaseTest {
     private var ordersCreated = 0
-    private val backend = InMemoryFoodBackend(clock = { 0 }, newId = { "order-${++ordersCreated}" })
+    private val backend = InMemoryFoodBackend(clock = { 0 }, newId = { "order-${++ordersCreated}" }, newToken = { "token" })
     private var keysIssued = 0
     private val cart = RoomCartRepository(FakeFoodDao(), newKey = { "key-${++keysIssued}" })
     private val rolex = SampleMenu.items.first { it.id == "rolex" }
@@ -29,14 +29,14 @@ class PlaceOrderUseCaseTest {
     private inner class FlakyNetwork(var failBeforeSending: Int = 0, var loseReplies: Int = 0) : OrderRepository {
         private val remote = backend.asRemote()
 
-        override suspend fun place(request: PlaceOrderRequest): Order {
+        override suspend fun place(request: PlaceOrderRequest): PlacedOrder {
             if (failBeforeSending > 0) { failBeforeSending--; throw IOException("no network") }
             val order = remote.placeOrder(request)
             if (loseReplies > 0) { loseReplies--; throw IOException("connection reset") }
             return order
         }
 
-        override fun track(orderId: String): Flow<Tracking> = emptyFlow()
+        override fun track(orderId: String, accessToken: String): Flow<Tracking> = emptyFlow()
     }
 
     private fun placeOrder(network: OrderRepository, maxAttempts: Int = 3) =
@@ -50,7 +50,7 @@ class PlaceOrderUseCaseTest {
 
         val result = assertIs<CheckoutResult.Placed>(placeOrder(FlakyNetwork())("0772 123 456"))
 
-        assertEquals(2, result.order.lines.single().quantity)
+        assertEquals(2, result.placed.order.lines.single().quantity)
         assertTrue(cart.current().lines.isEmpty())
         assertTrue(cart.checkoutKey() != keyUsed)
     }
@@ -93,7 +93,7 @@ class PlaceOrderUseCaseTest {
 
         val result = assertIs<CheckoutResult.Placed>(placeOrder(FlakyNetwork())("0772123456"))
 
-        assertEquals(listOf("rolex", "tea"), result.order.lines.map { it.itemId })
+        assertEquals(listOf("rolex", "tea"), result.placed.order.lines.map { it.itemId })
         assertEquals(2, ordersCreated)
     }
 }

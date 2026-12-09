@@ -3,7 +3,7 @@ package me.mpairwelauben.food.domain
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import me.mpairwelauben.food.shared.MobileMoneyNumber
-import me.mpairwelauben.food.shared.Order
+import me.mpairwelauben.food.shared.PlacedOrder
 import me.mpairwelauben.food.shared.OrderProblem
 import me.mpairwelauben.food.shared.OrderRejected
 import me.mpairwelauben.food.shared.PlaceOrderRequest
@@ -11,7 +11,7 @@ import me.mpairwelauben.food.shared.RequestedLine
 import me.mpairwelauben.food.shared.backoffDelayMillis
 
 sealed interface CheckoutResult {
-    data class Placed(val order: Order) : CheckoutResult
+    data class Placed(val placed: PlacedOrder) : CheckoutResult
     data class Failed(val message: String) : CheckoutResult
 
     /** The server couldn't be reached. The checkout key is kept, so paying again can't create a second order. */
@@ -38,10 +38,10 @@ class PlaceOrderUseCase(
         var retriedWithNewKey = false
         while (true) {
             try {
-                val order = orders.place(PlaceOrderRequest(cart.checkoutKey(), lines, payer.e164))
+                val placed = orders.place(PlaceOrderRequest(cart.checkoutKey(), lines, payer.e164))
                 cart.clear()
                 cart.newCheckoutKey()
-                return CheckoutResult.Placed(order)
+                return CheckoutResult.Placed(placed)
             } catch (e: OrderRejected) {
                 cart.newCheckoutKey()
                 // The key belongs to an earlier attempt with a different cart: start a fresh checkout once.

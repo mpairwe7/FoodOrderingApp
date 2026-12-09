@@ -2,6 +2,7 @@ package me.mpairwelauben.food.shared
 
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.websocket.webSocket
+import io.ktor.client.request.bearerAuth
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
 import kotlinx.coroutines.CancellationException
@@ -30,13 +31,13 @@ class OrderTracker(
      * Follows one order over a WebSocket. The server sends the current status on every connect, so a
      * reconnect never misses a step. Completes once the order reaches a final status.
      */
-    fun track(orderId: String): Flow<Tracking> = channelFlow {
+    fun track(orderId: String, accessToken: String): Flow<Tracking> = channelFlow {
         var attempt = 0
         while (true) {
             send(Tracking.Connection(ConnectionState.Connecting))
             var finished = false
             try {
-                client.webSocket(urlFor(orderId)) {
+                client.webSocket(urlFor(orderId), request = { bearerAuth(accessToken) }) {
                     attempt = 0
                     this@channelFlow.send(Tracking.Connection(ConnectionState.Live))
                     for (frame in incoming) {

@@ -21,6 +21,8 @@ data class Order(
     val payer: String,
     val status: OrderStatus,
     val updatedAt: Long,
+    /** Goes up by one on every status change, so a stale copy can be recognised and dropped. */
+    val version: Int = 0,
 ) {
     val total: Ugx get() = subtotal + delivery
 }

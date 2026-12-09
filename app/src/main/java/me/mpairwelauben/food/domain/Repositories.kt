@@ -3,7 +3,7 @@ package me.mpairwelauben.food.domain
 import kotlinx.coroutines.flow.Flow
 import me.mpairwelauben.food.shared.Cart
 import me.mpairwelauben.food.shared.MenuItem
-import me.mpairwelauben.food.shared.Order
+import me.mpairwelauben.food.shared.PlacedOrder
 import me.mpairwelauben.food.shared.PlaceOrderRequest
 import me.mpairwelauben.food.shared.Tracking
 
@@ -31,6 +31,6 @@ interface CartRepository {
 }
 
 interface OrderRepository {
-    suspend fun place(request: PlaceOrderRequest): Order
-    fun track(orderId: String): Flow<Tracking>
+    suspend fun place(request: PlaceOrderRequest): PlacedOrder
+    fun track(orderId: String, accessToken: String): Flow<Tracking>
 }

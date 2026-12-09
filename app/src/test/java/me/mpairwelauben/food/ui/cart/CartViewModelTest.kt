@@ -20,7 +20,7 @@ import me.mpairwelauben.food.domain.OrderRepository
 import me.mpairwelauben.food.domain.PlaceOrderUseCase
 import me.mpairwelauben.food.shared.InMemoryFoodBackend
 import me.mpairwelauben.food.shared.MobileMoneyNetwork
-import me.mpairwelauben.food.shared.Order
+import me.mpairwelauben.food.shared.PlacedOrder
 import me.mpairwelauben.food.shared.PlaceOrderRequest
 import me.mpairwelauben.food.shared.SampleMenu
 import me.mpairwelauben.food.shared.Tracking
@@ -31,11 +31,11 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CartViewModelTest {
-    private val backend = InMemoryFoodBackend(clock = { 0 }, newId = { "order-1" })
+    private val backend = InMemoryFoodBackend(clock = { 0 }, newId = { "order-1" }, newToken = { "token-1" })
     private val cart = RoomCartRepository(FakeFoodDao())
     private val orders = object : OrderRepository {
-        override suspend fun place(request: PlaceOrderRequest): Order = backend.asRemote().placeOrder(request)
-        override fun track(orderId: String): Flow<Tracking> = emptyFlow()
+        override suspend fun place(request: PlaceOrderRequest): PlacedOrder = backend.asRemote().placeOrder(request)
+        override fun track(orderId: String, accessToken: String): Flow<Tracking> = emptyFlow()
     }
 
     @Before
@@ -70,10 +70,11 @@ class CartViewModelTest {
         viewModel.onPhoneChange("0772123456")
 
         viewModel.pay()
-        assertEquals("order-1", viewModel.state.value.form.placedOrderId)
+        assertEquals("order-1", viewModel.state.value.form.placedOrder?.order?.id)
+        assertEquals("token-1", viewModel.state.value.form.placedOrder?.accessToken)
 
         viewModel.onOrderOpened()
-        assertNull(viewModel.state.value.form.placedOrderId)
+        assertNull(viewModel.state.value.form.placedOrder)
     }
 
     @Test

@@ -18,7 +18,7 @@ sealed interface Destination {
     data object Cart : Destination
 
     @Serializable
-    data class Order(val orderId: String) : Destination
+    data class Order(val orderId: String, val accessToken: String) : Destination
 }
 
 @Composable
@@ -31,7 +31,7 @@ fun FoodNavHost() {
         composable<Destination.Cart> {
             CartRoute(
                 onBack = { nav.popBackStack() },
-                onOrderPlaced = { id -> nav.navigate(Destination.Order(id)) { popUpTo<Destination.Menu>() } },
+                onOrderPlaced = { id, token -> nav.navigate(Destination.Order(id, token)) { popUpTo<Destination.Menu>() } },
             )
         }
         composable<Destination.Order> {

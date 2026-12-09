@@ -15,7 +15,7 @@ object ViewModels {
     val order = viewModelFactory {
         initializer {
             val route = createSavedStateHandle().toRoute<Destination.Order>()
-            OrderViewModel(route.orderId, container.orders)
+            OrderViewModel(route.orderId, route.accessToken, container.orders)
         }
     }
 }

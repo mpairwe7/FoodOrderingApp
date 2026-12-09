@@ -12,7 +12,7 @@ import me.mpairwelauben.food.domain.OrderRepository
 import me.mpairwelauben.food.shared.Cart
 import me.mpairwelauben.food.shared.FoodRemote
 import me.mpairwelauben.food.shared.MenuItem
-import me.mpairwelauben.food.shared.Order
+import me.mpairwelauben.food.shared.PlacedOrder
 import me.mpairwelauben.food.shared.OrderTracker
 import me.mpairwelauben.food.shared.PlaceOrderRequest
 import me.mpairwelauben.food.shared.Tracking
@@ -56,6 +56,6 @@ class RoomCartRepository(
 }
 
 class RemoteOrderRepository(private val remote: FoodRemote, private val tracker: OrderTracker) : OrderRepository {
-    override suspend fun place(request: PlaceOrderRequest): Order = remote.placeOrder(request)
-    override fun track(orderId: String): Flow<Tracking> = tracker.track(orderId)
+    override suspend fun place(request: PlaceOrderRequest): PlacedOrder = remote.placeOrder(request)
+    override fun track(orderId: String, accessToken: String): Flow<Tracking> = tracker.track(orderId, accessToken)
 }

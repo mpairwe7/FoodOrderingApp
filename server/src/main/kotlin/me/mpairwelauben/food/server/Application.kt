@@ -2,7 +2,9 @@ package me.mpairwelauben.food.server
 
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
+import io.ktor.http.HttpHeaders
 import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.install
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
@@ -29,6 +31,7 @@ import me.mpairwelauben.food.shared.Order
 import me.mpairwelauben.food.shared.OrderProblem
 import me.mpairwelauben.food.shared.PlaceOrderRequest
 import me.mpairwelauben.food.shared.PlaceResult
+import me.mpairwelauben.food.shared.PlacedOrder
 
 fun main() {
     val port = System.getenv("PORT")?.toIntOrNull() ?: 8080
@@ -36,7 +39,11 @@ fun main() {
 }
 
 fun Application.module(
-    backend: InMemoryFoodBackend = InMemoryFoodBackend(clock = System::currentTimeMillis, newId = { UUID.randomUUID().toString() }),
+    backend: InMemoryFoodBackend = InMemoryFoodBackend(
+        clock = System::currentTimeMillis,
+        newId = { UUID.randomUUID().toString() },
+        newToken = { UUID.randomUUID().toString() },
+    ),
     simulateKitchen: Boolean = true,
 ) {
     install(ContentNegotiation) { json(FoodJson) }
@@ -52,7 +59,10 @@ fun Application.module(
             when (val result = backend.place(call.receive<PlaceOrderRequest>())) {
                 is PlaceResult.Placed -> {
                     if (result.created && simulateKitchen) kitchen.cook(result.order)
-                    call.respond(if (result.created) HttpStatusCode.Created else HttpStatusCode.OK, result.order)
+                    call.respond(
+                        if (result.created) HttpStatusCode.Created else HttpStatusCode.OK,
+                        PlacedOrder(result.order, result.accessToken),
+                    )
                 }
                 is PlaceResult.Rejected -> {
                     val status = when (result.problem.reason) {
@@ -65,22 +75,27 @@ fun Application.module(
         }
 
         get("/orders/{id}") {
-            val order = backend.order(call.parameters["id"].orEmpty())
+            val order = backend.order(call.parameters["id"].orEmpty(), call.bearerToken())
             if (order == null) call.respond(HttpStatusCode.NotFound) else call.respond(order)
         }
 
         webSocket("/orders/{id}/events") {
             val id = call.parameters["id"].orEmpty()
-            if (backend.order(id) == null) {
+            val token = call.bearerToken()
+            if (backend.order(id, token) == null) {
                 close(CloseReason(CloseReason.Codes.CANNOT_ACCEPT, "Unknown order"))
                 return@webSocket
             }
             val forwarding = launch {
-                // Subscribe first, then send the current state, so no update can slip in between.
+                // Subscribe first, then send the current state, so no update can slip in between. Updates queued
+                // while the current state was read may be older than it, so only newer versions are sent.
+                var lastSent = -1
                 backend.updates
-                    .onSubscription { backend.order(id)?.let { emit(it) } }
+                    .onSubscription { backend.order(id, token)?.let { emit(it) } }
                     .filter { it.id == id }
                     .collect { order ->
+                        if (order.version <= lastSent) return@collect
+                        lastSent = order.version
                         send(Frame.Text(FoodJson.encodeToString(Order.serializer(), order)))
                         if (order.status.isFinal) close(CloseReason(CloseReason.Codes.NORMAL, "Order finished"))
                     }
@@ -90,3 +105,7 @@ fun Application.module(
         }
     }
 }
+
+/** The token from `Authorization: Bearer <token>`, or null. */
+private fun ApplicationCall.bearerToken(): String? =
+    request.headers[HttpHeaders.Authorization]?.removePrefix("Bearer ")?.trim()?.takeIf { it.isNotEmpty() }

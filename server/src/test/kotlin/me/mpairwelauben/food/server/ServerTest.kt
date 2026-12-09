@@ -6,12 +6,11 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
-import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.filterIsInstance
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import me.mpairwelauben.food.shared.ApiException
 import me.mpairwelauben.food.shared.FoodApi
 import me.mpairwelauben.food.shared.InMemoryFoodBackend
 import me.mpairwelauben.food.shared.OrderProblem
@@ -26,7 +25,7 @@ import me.mpairwelauben.food.shared.createFoodHttpClient
 
 class ServerTest {
     private var nextId = 0
-    private val backend = InMemoryFoodBackend(clock = { 1_000 }, newId = { "order-${++nextId}" })
+    private val backend = InMemoryFoodBackend(clock = { 1_000 }, newId = { "order-${++nextId}" }, newToken = { "token-$nextId" })
     private val request = PlaceOrderRequest("checkout-1", listOf(RequestedLine("luwombo", 2)), "0772 123 456")
 
     private fun ApplicationTestBuilder.api(): FoodApi {
@@ -47,9 +46,9 @@ class ServerTest {
         val first = api.placeOrder(request)
         val retry = api.placeOrder(request)
 
-        assertEquals(Ugx(50_000), first.subtotal)
-        assertEquals(Ugx.ZERO, first.delivery)
-        assertEquals(first.id, retry.id)
+        assertEquals(Ugx(50_000), first.order.subtotal)
+        assertEquals(Ugx.ZERO, first.order.delivery)
+        assertEquals(first, retry)
     }
 
     @Test
@@ -67,25 +66,35 @@ class ServerTest {
     @Test
     fun `tracking streams every status until delivery`() = testApplication {
         val api = api()
-        val order = api.placeOrder(request)
+        val placed = api.placeOrder(request)
+        val order = placed.order
         val tracker = OrderTracker(createFoodHttpClient(client.engine), urlFor = { "/orders/$it/events" })
 
         coroutineScope {
-            val statuses = async {
-                tracker.track(order.id).filterIsInstance<Tracking.Update>().map { it.order.status }.toList()
-            }
-            backend.subscribers.first { it > 0 }
-            for (status in listOf(OrderStatus.PAID, OrderStatus.PREPARING, OrderStatus.OUT_FOR_DELIVERY, OrderStatus.DELIVERED)) {
-                backend.advance(order.id, status)
+            val received = Channel<OrderStatus>(Channel.UNLIMITED)
+            val tracking = launch {
+                tracker.track(order.id, placed.accessToken).filterIsInstance<Tracking.Update>().collect { received.send(it.order.status) }
             }
 
-            assertEquals(
-                listOf(
-                    OrderStatus.AWAITING_PAYMENT, OrderStatus.PAID, OrderStatus.PREPARING,
-                    OrderStatus.OUT_FOR_DELIVERY, OrderStatus.DELIVERED,
-                ),
-                statuses.await(),
-            )
+            assertEquals(OrderStatus.AWAITING_PAYMENT, received.receive(), "the current state arrives on connect")
+            for (status in listOf(OrderStatus.PAID, OrderStatus.PREPARING, OrderStatus.OUT_FOR_DELIVERY, OrderStatus.DELIVERED)) {
+                backend.advance(order.id, status)
+                assertEquals(status, received.receive())
+            }
+            tracking.join() // tracking completes by itself once the order is delivered
         }
+    }
+
+    @Test
+    fun `an order can only be read with its access token`() = testApplication {
+        val api = api()
+        val placed = api.placeOrder(request)
+
+        assertEquals(placed.order, api.order(placed.order.id, placed.accessToken))
+        val stranger = assertFailsWith<ApiException> { api.order(placed.order.id, "guessed-token") }
+        val unknown = assertFailsWith<ApiException> { api.order("order-99", placed.accessToken) }
+
+        assertEquals(404, stranger.status)
+        assertEquals(404, unknown.status, "an unknown id and a wrong token look the same")
     }
 }

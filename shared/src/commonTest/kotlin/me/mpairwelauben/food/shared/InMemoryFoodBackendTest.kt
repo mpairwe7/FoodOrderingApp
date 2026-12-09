@@ -10,7 +10,7 @@ import kotlinx.coroutines.test.runTest
 
 class InMemoryFoodBackendTest {
     private var nextId = 0
-    private val backend = InMemoryFoodBackend(clock = { 1_000 }, newId = { "order-${++nextId}" })
+    private val backend = InMemoryFoodBackend(clock = { 1_000 }, newId = { "order-${++nextId}" }, newToken = { "token-$nextId" })
 
     private fun request(key: String = "k1", lines: List<Pair<String, Int>> = listOf("rolex" to 2), phone: String = "0772123456") =
         PlaceOrderRequest(key, lines.map { (id, qty) -> RequestedLine(id, qty) }, phone)
@@ -31,6 +31,15 @@ class InMemoryFoodBackendTest {
         assertTrue(first.created)
         assertFalse(retry.created)
         assertEquals(first.order.id, retry.order.id)
+        assertEquals(first.accessToken, retry.accessToken, "the retry gets the same token back")
+    }
+
+    @Test
+    fun ordersAreOnlyReadableWithTheirToken() = runTest {
+        val placed = assertIs<PlaceResult.Placed>(backend.place(request()))
+        assertEquals(placed.order, backend.order(placed.order.id, placed.accessToken))
+        assertNull(backend.order(placed.order.id, "wrong"))
+        assertNull(backend.order(placed.order.id, null))
     }
 
     @Test
@@ -52,7 +61,9 @@ class InMemoryFoodBackendTest {
     fun ordersOnlyMoveAlongTheAllowedFlow() = runTest {
         val order = assertIs<PlaceResult.Placed>(backend.place(request())).order
         assertNull(backend.advance(order.id, OrderStatus.DELIVERED), "can't skip payment and cooking")
-        assertEquals(OrderStatus.PAID, backend.advance(order.id, OrderStatus.PAID)?.status)
+        val paid = backend.advance(order.id, OrderStatus.PAID)
+        assertEquals(OrderStatus.PAID, paid?.status)
+        assertEquals(order.version + 1, paid?.version, "every change bumps the version")
         assertNull(backend.advance(order.id, OrderStatus.PAYMENT_FAILED), "a paid order can't fail payment")
     }
 }

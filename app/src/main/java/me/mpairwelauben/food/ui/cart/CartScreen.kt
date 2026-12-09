@@ -46,11 +46,11 @@ import me.mpairwelauben.food.shared.Ugx
 import me.mpairwelauben.food.ui.ViewModels
 
 @Composable
-fun CartRoute(onBack: () -> Unit, onOrderPlaced: (String) -> Unit, viewModel: CartViewModel = viewModel(factory = ViewModels.cart)) {
+fun CartRoute(onBack: () -> Unit, onOrderPlaced: (orderId: String, accessToken: String) -> Unit, viewModel: CartViewModel = viewModel(factory = ViewModels.cart)) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    LaunchedEffect(state.form.placedOrderId) {
-        state.form.placedOrderId?.let {
-            onOrderPlaced(it)
+    LaunchedEffect(state.form.placedOrder) {
+        state.form.placedOrder?.let {
+            onOrderPlaced(it.order.id, it.accessToken)
             viewModel.onOrderOpened()
         }
     }
@@ -79,7 +79,7 @@ fun CartScreen(
             )
         },
     ) { padding ->
-        if (state.cart.lines.isEmpty() && state.form.placedOrderId == null) {
+        if (state.cart.lines.isEmpty() && state.form.placedOrder == null) {
             Column(
                 Modifier.fillMaxSize().padding(padding).padding(24.dp),
                 verticalArrangement = Arrangement.Center,

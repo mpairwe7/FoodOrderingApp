@@ -5,6 +5,7 @@ import io.ktor.client.call.body
 import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.websocket.WebSockets
+import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.get
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -17,9 +18,9 @@ interface FoodRemote {
     suspend fun menu(): MenuResponse
 
     /** Throws [OrderRejected] when the server refuses the order, and other exceptions when it can't be reached. */
-    suspend fun placeOrder(request: PlaceOrderRequest): Order
+    suspend fun placeOrder(request: PlaceOrderRequest): PlacedOrder
 
-    suspend fun order(id: String): Order
+    suspend fun order(id: String, accessToken: String): Order
 }
 
 class ApiException(val status: Int) : Exception("Server answered HTTP $status")
@@ -30,7 +31,7 @@ class FoodApi(private val client: HttpClient, private val baseUrl: String) : Foo
 
     override suspend fun menu(): MenuResponse = client.get("$baseUrl/menu").expect(HttpStatusCode.OK).body()
 
-    override suspend fun placeOrder(request: PlaceOrderRequest): Order {
+    override suspend fun placeOrder(request: PlaceOrderRequest): PlacedOrder {
         val response = client.post("$baseUrl/orders") {
             contentType(ContentType.Application.Json)
             setBody(request)
@@ -42,7 +43,8 @@ class FoodApi(private val client: HttpClient, private val baseUrl: String) : Foo
         }
     }
 
-    override suspend fun order(id: String): Order = client.get("$baseUrl/orders/$id").expect(HttpStatusCode.OK).body()
+    override suspend fun order(id: String, accessToken: String): Order =
+        client.get("$baseUrl/orders/$id") { bearerAuth(accessToken) }.expect(HttpStatusCode.OK).body()
 
     private fun io.ktor.client.statement.HttpResponse.expect(status: HttpStatusCode) =
         also { if (it.status != status) throw ApiException(it.status.value) }
@@ -57,10 +59,11 @@ fun createFoodHttpClient(engine: HttpClientEngine): HttpClient = HttpClient(engi
 fun InMemoryFoodBackend.asRemote(): FoodRemote = object : FoodRemote {
     override suspend fun menu() = this@asRemote.menu()
 
-    override suspend fun placeOrder(request: PlaceOrderRequest): Order = when (val result = place(request)) {
-        is PlaceResult.Placed -> result.order
+    override suspend fun placeOrder(request: PlaceOrderRequest): PlacedOrder = when (val result = place(request)) {
+        is PlaceResult.Placed -> PlacedOrder(result.order, result.accessToken)
         is PlaceResult.Rejected -> throw OrderRejected(result.problem)
     }
 
-    override suspend fun order(id: String): Order = this@asRemote.order(id) ?: throw ApiException(404)
+    override suspend fun order(id: String, accessToken: String): Order =
+        this@asRemote.order(id, accessToken) ?: throw ApiException(404)
 }

@@ -10,7 +10,7 @@ import kotlinx.coroutines.sync.withLock
 
 sealed interface PlaceResult {
     /** [created] is false when the idempotency key matched an earlier, identical request. */
-    data class Placed(val order: Order, val created: Boolean) : PlaceResult
+    data class Placed(val order: Order, val accessToken: String, val created: Boolean) : PlaceResult
     data class Rejected(val problem: OrderProblem) : PlaceResult
 }
 
@@ -22,10 +22,12 @@ class InMemoryFoodBackend(
     private val menu: List<MenuItem> = SampleMenu.items,
     private val clock: () -> Long,
     private val newId: () -> String,
+    private val newToken: () -> String,
 ) {
     private val mutex = Mutex()
     private val menuById = menu.associateBy { it.id }
     private val orders = mutableMapOf<String, Order>()
+    private val tokens = mutableMapOf<String, String>() // order id -> access token
     private val checkouts = mutableMapOf<String, Pair<String, String>>() // key -> (request fingerprint, order id)
     private val changes = MutableSharedFlow<Order>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
@@ -34,7 +36,10 @@ class InMemoryFoodBackend(
 
     fun menu() = MenuResponse(menu, SampleMenu.UPDATED_AT)
 
-    suspend fun order(id: String): Order? = mutex.withLock { orders[id] }
+    /** The order, but only for the holder of its access token. Unknown id and wrong token look the same. */
+    suspend fun order(id: String, accessToken: String?): Order? = mutex.withLock {
+        orders[id]?.takeIf { accessToken != null && tokens[id] == accessToken }
+    }
 
     suspend fun place(request: PlaceOrderRequest): PlaceResult = mutex.withLock {
         val fingerprint = request.lines.sortedBy { it.itemId }.joinToString { "${it.itemId}x${it.quantity}" } +
@@ -42,7 +47,7 @@ class InMemoryFoodBackend(
 
         checkouts[request.idempotencyKey]?.let { (seenFingerprint, orderId) ->
             return@withLock if (seenFingerprint == fingerprint) {
-                PlaceResult.Placed(orders.getValue(orderId), created = false)
+                PlaceResult.Placed(orders.getValue(orderId), tokens.getValue(orderId), created = false)
             } else {
                 rejected(OrderProblem.Reason.KEY_REUSED, "This checkout was already used for a different order")
             }
@@ -62,17 +67,19 @@ class InMemoryFoodBackend(
         val quote = Pricing.quote(lines.fold(Ugx.ZERO) { sum, line -> sum + line.unitPrice * line.quantity })
         val order = Order(newId(), lines, quote.subtotal, quote.delivery, payer.e164, OrderStatus.AWAITING_PAYMENT, clock())
 
+        val token = newToken()
         orders[order.id] = order
+        tokens[order.id] = token
         checkouts[request.idempotencyKey] = fingerprint to order.id
         changes.tryEmit(order)
-        PlaceResult.Placed(order, created = true)
+        PlaceResult.Placed(order, token, created = true)
     }
 
     /** Moves an order on. Returns null for an unknown order or a jump [OrderFlow] doesn't allow. */
     suspend fun advance(id: String, to: OrderStatus): Order? = mutex.withLock {
         val current = orders[id] ?: return@withLock null
         if (!OrderFlow.canMove(current.status, to)) return@withLock null
-        current.copy(status = to, updatedAt = clock()).also {
+        current.copy(status = to, updatedAt = clock(), version = current.version + 1).also {
             orders[id] = it
             changes.tryEmit(it)
         }

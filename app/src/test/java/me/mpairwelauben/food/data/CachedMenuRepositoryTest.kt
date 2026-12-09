@@ -10,6 +10,7 @@ import me.mpairwelauben.food.shared.FoodRemote
 import me.mpairwelauben.food.shared.InMemoryFoodBackend
 import me.mpairwelauben.food.shared.MenuResponse
 import me.mpairwelauben.food.shared.Order
+import me.mpairwelauben.food.shared.PlacedOrder
 import me.mpairwelauben.food.shared.PlaceOrderRequest
 import me.mpairwelauben.food.shared.SampleMenu
 import me.mpairwelauben.food.shared.asRemote
@@ -17,11 +18,11 @@ import org.junit.Test
 
 class CachedMenuRepositoryTest {
     private val dao = FakeFoodDao()
-    private val online = InMemoryFoodBackend(clock = { 0 }, newId = { "x" }).asRemote()
+    private val online = InMemoryFoodBackend(clock = { 0 }, newId = { "x" }, newToken = { "t" }).asRemote()
     private val offline = object : FoodRemote {
         override suspend fun menu(): MenuResponse = throw IOException("no network")
-        override suspend fun placeOrder(request: PlaceOrderRequest): Order = throw IOException("no network")
-        override suspend fun order(id: String): Order = throw IOException("no network")
+        override suspend fun placeOrder(request: PlaceOrderRequest): PlacedOrder = throw IOException("no network")
+        override suspend fun order(id: String, accessToken: String): Order = throw IOException("no network")
     }
 
     @Test

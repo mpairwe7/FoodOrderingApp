@@ -16,6 +16,13 @@ data class RequestedLine(val itemId: String, val quantity: Int)
 @Serializable
 data class PlaceOrderRequest(val idempotencyKey: String, val lines: List<RequestedLine>, val payerPhone: String)
 
+/**
+ * Answer to `POST /orders`. Only the client that placed the order gets [accessToken], and reading the order
+ * or tracking it requires it, so an order id alone doesn't reveal what was ordered or the payer's number.
+ */
+@Serializable
+data class PlacedOrder(val order: Order, val accessToken: String)
+
 /** Body of a 4xx answer to `POST /orders`. */
 @Serializable
 data class OrderProblem(val reason: Reason, val message: String) {

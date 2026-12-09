@@ -13,10 +13,10 @@ import me.mpairwelauben.food.shared.Tracking
 
 data class OrderUiState(val order: Order? = null, val connection: ConnectionState = ConnectionState.Connecting)
 
-class OrderViewModel(orderId: String, orders: OrderRepository) : ViewModel() {
+class OrderViewModel(orderId: String, accessToken: String, orders: OrderRepository) : ViewModel() {
 
     /** Tracking stops 5 s after the screen leaves, and by itself once the order is delivered or failed. */
-    val state: StateFlow<OrderUiState> = orders.track(orderId)
+    val state: StateFlow<OrderUiState> = orders.track(orderId, accessToken)
         .runningFold(OrderUiState()) { state, update ->
             when (update) {
                 is Tracking.Connection -> state.copy(connection = update.state)
