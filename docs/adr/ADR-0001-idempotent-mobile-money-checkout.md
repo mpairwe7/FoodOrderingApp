@@ -1,0 +1,41 @@
+---
+status: accepted
+date: 2026-12-10
+---
+
+# ADR-0001: Idempotent mobile-money checkout priced by the server
+
+## Context and Problem Statement
+
+Customers pay with MTN MoMo or Airtel Money on networks that drop requests.
+If the order request reaches the server but the reply is lost, the app can't tell whether an order exists.
+Retrying blindly can charge twice; not retrying can leave a paid order the customer never sees.
+A modified client could also try to send its own prices.
+
+## Considered Options
+
+* Retry with a new request each time, and ask support to refund duplicates
+* Never retry automatically, and ask the customer to check their SMS before paying again
+* Send an idempotency key per checkout, retry with the same key, and let the server price the order
+
+## Decision Outcome
+
+Chosen option: "Send an idempotency key per checkout, retry with the same key, and let the server price the order".
+
+* The key is created when a checkout starts and saved in Room, so it survives the app being killed.
+* `PlaceOrderUseCase` retries network failures up to three times with backoff, using the same key.
+* The server stores the key with a fingerprint of the request (items, quantities, payer). The same key and fingerprint return the existing order with HTTP 200; a new key creates one with 201.
+* The same key with a different fingerprint is refused with 409. The app starts one fresh checkout by itself.
+* The request carries item ids and quantities only. The server prices it from its menu and refuses sold-out items, bad quantities and invalid phone numbers with 422.
+
+### Consequences
+
+* Good, because a lost reply can never produce a second charge, and the customer always ends up seeing their order.
+* Good, because prices and stock are decided in one place that the client can't tamper with.
+* Bad, because the server must keep keys. A real backend would expire them after a day or so.
+* Neutral, because the demo server simulates the payment callback. A real integration would wait for the MTN or Airtel callback before marking an order paid.
+
+## Confirmation
+
+`InMemoryFoodBackendTest` covers same-key retries, key reuse and server-side validation.
+`PlaceOrderUseCaseTest` covers lost replies, an unreachable server and a changed cart, against the real backend logic.
