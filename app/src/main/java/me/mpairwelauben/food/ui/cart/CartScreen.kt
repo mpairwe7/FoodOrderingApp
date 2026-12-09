@@ -36,12 +36,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import me.mpairwelauben.food.R
+import me.mpairwelauben.food.domain.CheckoutProblem
 import me.mpairwelauben.food.shared.CartLine
+import me.mpairwelauben.food.shared.DeliveryAddress
 import me.mpairwelauben.food.shared.Ugx
 import me.mpairwelauben.food.ui.ViewModels
 
@@ -54,7 +59,9 @@ fun CartRoute(onBack: () -> Unit, onOrderPlaced: (orderId: String, accessToken: 
             viewModel.onOrderOpened()
         }
     }
-    CartScreen(state, onBack, viewModel::increase, viewModel::removeOne, viewModel::onPhoneChange, viewModel::pay)
+    CartScreen(
+        state, onBack, viewModel::increase, viewModel::removeOne, viewModel::onPhoneChange, viewModel::onAddressChange, viewModel::pay,
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -65,6 +72,7 @@ fun CartScreen(
     onIncrease: (String) -> Unit,
     onRemove: (String) -> Unit,
     onPhoneChange: (String) -> Unit,
+    onAddressChange: (String) -> Unit,
     onPay: () -> Unit,
 ) {
     Scaffold(
@@ -100,7 +108,7 @@ fun CartScreen(
                     PriceRow(stringResource(R.string.total), state.quote.total, emphasised = true)
                 }
             }
-            item { CheckoutForm(state, onPhoneChange, onPay) }
+            item { CheckoutForm(state, onPhoneChange, onAddressChange, onPay) }
         }
     }
 }
@@ -132,19 +140,42 @@ private fun PriceRow(label: String, amount: Ugx, emphasised: Boolean = false) {
 }
 
 @Composable
-private fun CheckoutForm(state: CartUiState, onPhoneChange: (String) -> Unit, onPay: () -> Unit) {
+private fun CheckoutForm(state: CartUiState, onPhoneChange: (String) -> Unit, onAddressChange: (String) -> Unit, onPay: () -> Unit) {
+    val error = state.form.error
     Column(Modifier.padding(16.dp)) {
+        OutlinedTextField(
+            value = state.form.address,
+            onValueChange = onAddressChange,
+            label = { Text(stringResource(R.string.delivery_address)) },
+            supportingText = {
+                Text(stringResource(R.string.address_hint, DeliveryAddress.MIN_LENGTH, DeliveryAddress.MAX_LENGTH))
+            },
+            isError = error == CheckoutError.Invalid(CheckoutProblem.ADDRESS),
+            minLines = 2,
+            maxLines = 3,
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(8.dp))
         OutlinedTextField(
             value = state.form.phone,
             onValueChange = onPhoneChange,
             label = { Text(stringResource(R.string.mobile_money_number)) },
             placeholder = { Text("0772 123 456") },
-            supportingText = { Text(state.form.error ?: state.network?.label ?: stringResource(R.string.phone_hint)) },
-            isError = state.form.error != null,
+            supportingText = { Text(state.network?.label ?: stringResource(R.string.phone_hint)) },
+            isError = error == CheckoutError.Invalid(CheckoutProblem.PHONE),
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
             modifier = Modifier.fillMaxWidth(),
         )
+        if (error != null) {
+            Text(
+                error.text(),
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(top = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
         Spacer(Modifier.height(8.dp))
         Button(onClick = onPay, enabled = state.canPay, modifier = Modifier.fillMaxWidth()) {
             if (state.form.paying) {
@@ -159,4 +190,15 @@ private fun CheckoutForm(state: CartUiState, onPhoneChange: (String) -> Unit, on
             modifier = Modifier.padding(top = 8.dp),
         )
     }
+}
+
+@Composable
+private fun CheckoutError.text(): String = when (this) {
+    is CheckoutError.Invalid -> when (problem) {
+        CheckoutProblem.PHONE -> stringResource(R.string.error_phone)
+        CheckoutProblem.ADDRESS -> stringResource(R.string.error_address, DeliveryAddress.MIN_LENGTH, DeliveryAddress.MAX_LENGTH)
+        CheckoutProblem.EMPTY_CART -> stringResource(R.string.cart_empty)
+    }
+    is CheckoutError.Refused -> message
+    CheckoutError.Unreachable -> stringResource(R.string.error_unreachable)
 }

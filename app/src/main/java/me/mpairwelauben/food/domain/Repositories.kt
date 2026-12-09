@@ -3,12 +3,20 @@ package me.mpairwelauben.food.domain
 import kotlinx.coroutines.flow.Flow
 import me.mpairwelauben.food.shared.Cart
 import me.mpairwelauben.food.shared.MenuItem
-import me.mpairwelauben.food.shared.PlacedOrder
+import me.mpairwelauben.food.shared.Order
+import me.mpairwelauben.food.shared.OrderStatus
 import me.mpairwelauben.food.shared.PlaceOrderRequest
+import me.mpairwelauben.food.shared.PlacedOrder
 import me.mpairwelauben.food.shared.Tracking
 
 /** The menu as last saved on the phone. [fetchedAt] is null until the first successful download. */
 data class MenuSnapshot(val items: List<MenuItem>, val fetchedAt: Long?)
+
+/** What the payer typed last time, suggested on the next checkout. Stored only on this phone. */
+data class CheckoutDetails(val phone: String, val address: String)
+
+/** An order placed from this phone that hasn't finished yet. */
+data class ActiveOrder(val id: String, val accessToken: String, val status: OrderStatus)
 
 interface MenuRepository {
     val menu: Flow<MenuSnapshot>
@@ -28,9 +36,21 @@ interface CartRepository {
     /** The idempotency key for the checkout in progress. It survives app restarts until [newCheckoutKey]. */
     suspend fun checkoutKey(): String
     suspend fun newCheckoutKey()
+
+    suspend fun savedDetails(): CheckoutDetails
+    suspend fun rememberDetails(details: CheckoutDetails)
 }
 
 interface OrderRepository {
+    /** The newest order from this phone that hasn't reached a final status, if any. */
+    val activeOrder: Flow<ActiveOrder?>
+
+    /** Places the order and keeps it on the phone, so it can be reopened later. */
     suspend fun place(request: PlaceOrderRequest): PlacedOrder
+
+    /** Live status for one order; each update is also saved on the phone. */
     fun track(orderId: String, accessToken: String): Flow<Tracking>
+
+    /** Asks to cancel an unpaid order and returns it as it now stands. */
+    suspend fun cancel(orderId: String, accessToken: String): Order
 }

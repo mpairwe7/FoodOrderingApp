@@ -24,7 +24,9 @@ import java.util.UUID
 import kotlinx.coroutines.channels.consumeEach
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.onSubscription
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import me.mpairwelauben.food.shared.CancelResult
 import me.mpairwelauben.food.shared.FoodJson
 import me.mpairwelauben.food.shared.InMemoryFoodBackend
 import me.mpairwelauben.food.shared.Order
@@ -43,12 +45,23 @@ fun Application.module(
         clock = System::currentTimeMillis,
         newId = { UUID.randomUUID().toString() },
         newToken = { UUID.randomUUID().toString() },
+        paymentWindowMillis = (System.getenv("PAYMENT_WINDOW_SECONDS")?.toLongOrNull() ?: 300) * 1_000,
     ),
     simulateKitchen: Boolean = true,
+    sweepPayments: Boolean = true,
 ) {
     install(ContentNegotiation) { json(FoodJson) }
     install(WebSockets)
     val kitchen = Kitchen(backend, scope = this)
+    if (sweepPayments) {
+        // Tells live trackers about expired payment requests; reads already expire them lazily.
+        launch {
+            while (true) {
+                delay(30_000)
+                backend.expireStalePayments()
+            }
+        }
+    }
 
     routing {
         get("/health") { call.respondText("ok") }
@@ -71,6 +84,14 @@ fun Application.module(
                     }
                     call.respond(status, result.problem)
                 }
+            }
+        }
+
+        post("/orders/{id}/cancel") {
+            when (val result = backend.cancel(call.parameters["id"].orEmpty(), call.bearerToken())) {
+                is CancelResult.Cancelled -> call.respond(result.order)
+                is CancelResult.TooLate -> call.respond(HttpStatusCode.Conflict, result.order)
+                CancelResult.NotFound -> call.respond(HttpStatusCode.NotFound)
             }
         }
 

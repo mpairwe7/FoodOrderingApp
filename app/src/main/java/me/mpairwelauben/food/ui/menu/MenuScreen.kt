@@ -34,6 +34,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
@@ -42,16 +43,22 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import java.util.Date
 import me.mpairwelauben.food.R
+import me.mpairwelauben.food.domain.ActiveOrder
 import me.mpairwelauben.food.shared.Cart
 import me.mpairwelauben.food.shared.MenuItem
 import me.mpairwelauben.food.shared.SampleMenu
 import me.mpairwelauben.food.ui.ViewModels
+import me.mpairwelauben.food.ui.headline
 import me.mpairwelauben.food.ui.theme.FoodTheme
 
 @Composable
-fun MenuRoute(onOpenCart: () -> Unit, viewModel: MenuViewModel = viewModel(factory = ViewModels.menu)) {
+fun MenuRoute(
+    onOpenCart: () -> Unit,
+    onTrackOrder: (orderId: String, accessToken: String) -> Unit,
+    viewModel: MenuViewModel = viewModel(factory = ViewModels.menu),
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    MenuScreen(state, viewModel::add, viewModel::removeOne, viewModel::refresh, onOpenCart)
+    MenuScreen(state, viewModel::add, viewModel::removeOne, viewModel::refresh, onOpenCart, onTrackOrder)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -62,6 +69,7 @@ fun MenuScreen(
     onRemove: (MenuItem) -> Unit,
     onRefresh: () -> Unit,
     onOpenCart: () -> Unit,
+    onTrackOrder: (orderId: String, accessToken: String) -> Unit,
 ) {
     Scaffold(
         topBar = {
@@ -94,13 +102,16 @@ fun MenuScreen(
                 TextButton(onClick = onRefresh) { Text(stringResource(R.string.try_again)) }
             }
             else -> LazyColumn(contentPadding = padding) {
+                state.activeOrder?.let { active ->
+                    item(key = "active-order") { ActiveOrderBanner(active, onTrackOrder) }
+                }
                 state.sections.forEach { (category, items) ->
                     item(key = "header-$category") {
                         Text(
                             category,
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp),
+                            modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp).semantics { heading() },
                         )
                     }
                     items(items, key = { it.id }) { item ->
@@ -108,6 +119,23 @@ fun MenuScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ActiveOrderBanner(active: ActiveOrder, onTrackOrder: (String, String) -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.order_in_progress), style = MaterialTheme.typography.labelLarge)
+                Text(active.status.headline(), style = MaterialTheme.typography.bodyMedium)
+            }
+            TextButton(onClick = { onTrackOrder(active.id, active.accessToken) }) { Text(stringResource(R.string.track_order)) }
         }
     }
 }
@@ -188,7 +216,7 @@ private fun MenuScreenPreview() {
                 refreshing = false,
                 offline = true,
             ),
-            onAdd = {}, onRemove = {}, onRefresh = {}, onOpenCart = {},
+            onAdd = {}, onRemove = {}, onRefresh = {}, onOpenCart = {}, onTrackOrder = { _, _ -> },
         )
     }
 }

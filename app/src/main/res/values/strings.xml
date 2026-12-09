@@ -25,7 +25,17 @@
     <string name="delivery">Delivery</string>
     <string name="total">Total</string>
     <string name="free">Free</string>
+    <string name="delivery_address">Delivery address or landmark</string>
+    <string name="address_hint">For example: Plot 12, Ntinda, opposite Shell (%1$d to %2$d characters)</string>
     <string name="mobile_money_number">Mobile money number</string>
+    <string name="error_phone">Enter an MTN or Airtel Uganda number, for example 0772 123 456.</string>
+    <string name="error_address">Enter a delivery address or landmark of %1$d to %2$d characters.</string>
+    <string name="error_unreachable">Couldn\'t reach the restaurant. Check your connection and tap Pay again; you won\'t be charged twice.</string>
+    <string name="order_in_progress">Your order</string>
+    <string name="track_order">Track</string>
+    <string name="cancel_payment_request">Cancel payment request</string>
+    <string name="cancel_failed">Couldn\'t cancel. Check your connection and try again.</string>
+    <string name="deliver_to">Deliver to: %1$s</string>
     <string name="phone_hint">MTN MoMo or Airtel Money</string>
     <string name="pay_amount">Pay %1$s</string>
     <string name="payment_prompt_note">You\'ll get a prompt on your phone to approve the payment with your PIN.</string>
@@ -36,6 +46,7 @@
     <string name="status_out_for_delivery">Your rider is on the way</string>
     <string name="status_delivered">Delivered. Enjoy your meal</string>
     <string name="status_payment_failed">The payment was declined</string>
+    <string name="status_payment_expired">The payment request expired</string>
     <string name="status_cancelled">The order was cancelled</string>
     <string name="no_money_taken">No money was taken. You can place the order again from the menu.</string>
     <string name="paid_total">Total %1$s</string>

@@ -10,7 +10,7 @@ import me.mpairwelauben.food.ui.menu.MenuViewModel
 import me.mpairwelauben.food.ui.order.OrderViewModel
 
 object ViewModels {
-    val menu = viewModelFactory { initializer { MenuViewModel(container.menu, container.cart) } }
+    val menu = viewModelFactory { initializer { MenuViewModel(container.menu, container.cart, container.orders) } }
     val cart = viewModelFactory { initializer { CartViewModel(container.cart, container.placeOrder) } }
     val order = viewModelFactory {
         initializer {

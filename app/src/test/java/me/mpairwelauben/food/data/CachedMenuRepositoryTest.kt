@@ -23,6 +23,7 @@ class CachedMenuRepositoryTest {
         override suspend fun menu(): MenuResponse = throw IOException("no network")
         override suspend fun placeOrder(request: PlaceOrderRequest): PlacedOrder = throw IOException("no network")
         override suspend fun order(id: String, accessToken: String): Order = throw IOException("no network")
+        override suspend fun cancelOrder(id: String, accessToken: String): Order = throw IOException("no network")
     }
 
     @Test

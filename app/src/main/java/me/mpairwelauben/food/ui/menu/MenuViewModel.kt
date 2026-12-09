@@ -8,25 +8,33 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import me.mpairwelauben.food.domain.ActiveOrder
 import me.mpairwelauben.food.domain.CartRepository
 import me.mpairwelauben.food.domain.MenuRepository
+import me.mpairwelauben.food.domain.OrderRepository
 import me.mpairwelauben.food.shared.Cart
 import me.mpairwelauben.food.shared.MenuItem
 
 data class MenuUiState(
     val sections: List<Pair<String, List<MenuItem>>> = emptyList(),
+    val activeOrder: ActiveOrder? = null,
     val cart: Cart = Cart(),
     val fetchedAt: Long? = null,
     val refreshing: Boolean = true,
     val offline: Boolean = false,
 )
 
-class MenuViewModel(private val menu: MenuRepository, private val cart: CartRepository) : ViewModel() {
+class MenuViewModel(
+    private val menu: MenuRepository,
+    private val cart: CartRepository,
+    orders: OrderRepository,
+) : ViewModel() {
     private val refresh = MutableStateFlow(RefreshState(refreshing = true, offline = false))
 
-    val state: StateFlow<MenuUiState> = combine(menu.menu, cart.cart, refresh) { snapshot, cart, refresh ->
+    val state: StateFlow<MenuUiState> = combine(menu.menu, cart.cart, refresh, orders.activeOrder) { snapshot, cart, refresh, active ->
         MenuUiState(
             sections = snapshot.items.groupBy { it.category }.toList(),
+            activeOrder = active,
             cart = cart,
             fetchedAt = snapshot.fetchedAt,
             refreshing = refresh.refreshing,

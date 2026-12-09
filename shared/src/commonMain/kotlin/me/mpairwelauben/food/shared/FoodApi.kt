@@ -21,6 +21,9 @@ interface FoodRemote {
     suspend fun placeOrder(request: PlaceOrderRequest): PlacedOrder
 
     suspend fun order(id: String, accessToken: String): Order
+
+    /** Asks to cancel an unpaid order. Returns the order as it now stands: cancelled, or already past payment. */
+    suspend fun cancelOrder(id: String, accessToken: String): Order
 }
 
 class ApiException(val status: Int) : Exception("Server answered HTTP $status")
@@ -46,6 +49,14 @@ class FoodApi(private val client: HttpClient, private val baseUrl: String) : Foo
     override suspend fun order(id: String, accessToken: String): Order =
         client.get("$baseUrl/orders/$id") { bearerAuth(accessToken) }.expect(HttpStatusCode.OK).body()
 
+    override suspend fun cancelOrder(id: String, accessToken: String): Order {
+        val response = client.post("$baseUrl/orders/$id/cancel") { bearerAuth(accessToken) }
+        return when (response.status) {
+            HttpStatusCode.OK, HttpStatusCode.Conflict -> response.body()
+            else -> throw ApiException(response.status.value)
+        }
+    }
+
     private fun io.ktor.client.statement.HttpResponse.expect(status: HttpStatusCode) =
         also { if (it.status != status) throw ApiException(it.status.value) }
 }
@@ -66,4 +77,10 @@ fun InMemoryFoodBackend.asRemote(): FoodRemote = object : FoodRemote {
 
     override suspend fun order(id: String, accessToken: String): Order =
         this@asRemote.order(id, accessToken) ?: throw ApiException(404)
+
+    override suspend fun cancelOrder(id: String, accessToken: String): Order = when (val result = cancel(id, accessToken)) {
+        is CancelResult.Cancelled -> result.order
+        is CancelResult.TooLate -> result.order
+        CancelResult.NotFound -> throw ApiException(404)
+    }
 }

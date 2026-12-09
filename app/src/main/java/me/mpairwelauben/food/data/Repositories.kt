@@ -5,16 +5,19 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import me.mpairwelauben.food.domain.ActiveOrder
 import me.mpairwelauben.food.domain.CartRepository
+import me.mpairwelauben.food.domain.CheckoutDetails
 import me.mpairwelauben.food.domain.MenuRepository
 import me.mpairwelauben.food.domain.MenuSnapshot
 import me.mpairwelauben.food.domain.OrderRepository
 import me.mpairwelauben.food.shared.Cart
 import me.mpairwelauben.food.shared.FoodRemote
 import me.mpairwelauben.food.shared.MenuItem
-import me.mpairwelauben.food.shared.PlacedOrder
-import me.mpairwelauben.food.shared.OrderTracker
+import me.mpairwelauben.food.shared.Order
 import me.mpairwelauben.food.shared.PlaceOrderRequest
+import me.mpairwelauben.food.shared.PlacedOrder
 import me.mpairwelauben.food.shared.Tracking
 
 /** Shows the saved menu at once, then replaces it when a download succeeds. Works offline after one visit. */
@@ -50,12 +53,37 @@ class RoomCartRepository(
     override suspend fun clear() = dao.clearCart()
 
     override suspend fun checkoutKey(): String =
-        dao.checkoutKey() ?: newKey().also { dao.saveCheckoutKey(CheckoutEntity(key = it)) }
+        dao.checkout()?.key ?: newKey().also { key -> dao.updateCheckout(newKey) { it.copy(key = key) } }
 
-    override suspend fun newCheckoutKey() = dao.saveCheckoutKey(CheckoutEntity(key = newKey()))
+    override suspend fun newCheckoutKey() = dao.updateCheckout(newKey) { it.copy(key = newKey()) }
+
+    override suspend fun savedDetails(): CheckoutDetails =
+        dao.checkout().let { CheckoutDetails(it?.phone.orEmpty(), it?.address.orEmpty()) }
+
+    override suspend fun rememberDetails(details: CheckoutDetails) =
+        dao.updateCheckout(newKey) { it.copy(phone = details.phone, address = details.address) }
 }
 
-class RemoteOrderRepository(private val remote: FoodRemote, private val tracker: OrderTracker) : OrderRepository {
-    override suspend fun place(request: PlaceOrderRequest): PlacedOrder = remote.placeOrder(request)
-    override fun track(orderId: String, accessToken: String): Flow<Tracking> = tracker.track(orderId, accessToken)
+class RemoteOrderRepository(
+    private val remote: FoodRemote,
+    private val dao: FoodDao,
+    private val tracker: (orderId: String, accessToken: String) -> Flow<Tracking>,
+) : OrderRepository {
+
+    override val activeOrder: Flow<ActiveOrder?> = dao.observeOrders().map { orders ->
+        orders.firstOrNull { !it.status.isFinal }?.let { ActiveOrder(it.id, it.accessToken, it.status) }
+    }
+
+    override suspend fun place(request: PlaceOrderRequest): PlacedOrder = remote.placeOrder(request).also { placed ->
+        dao.upsertOrder(
+            OrderEntity(placed.order.id, placed.accessToken, placed.order.status, placed.order.total.shillings, placed.order.updatedAt),
+        )
+    }
+
+    override fun track(orderId: String, accessToken: String): Flow<Tracking> = tracker(orderId, accessToken).onEach {
+        if (it is Tracking.Update) dao.updateOrderStatus(it.order.id, it.order.status)
+    }
+
+    override suspend fun cancel(orderId: String, accessToken: String): Order =
+        remote.cancelOrder(orderId, accessToken).also { dao.updateOrderStatus(it.id, it.status) }
 }

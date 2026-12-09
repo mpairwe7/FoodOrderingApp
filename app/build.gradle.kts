@@ -45,6 +45,11 @@ kotlin {
     jvmToolchain(17)
 }
 
+ksp {
+    // Exported schemas let future migrations be tested against each released version.
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 dependencies {
     implementation(project(":shared"))
 

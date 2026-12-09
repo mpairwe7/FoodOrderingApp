@@ -36,7 +36,11 @@ class AppContainer(context: Context) {
 
     val menu: MenuRepository = CachedMenuRepository(dao, remote)
     val cart: CartRepository = RoomCartRepository(dao)
-    val orders: OrderRepository = RemoteOrderRepository(remote, OrderTracker(http, urlFor = { "$wsBase/orders/$it/events" }))
+    val orders: OrderRepository = RemoteOrderRepository(
+        remote = remote,
+        dao = dao,
+        tracker = OrderTracker(http, urlFor = { "$wsBase/orders/$it/events" })::track,
+    )
     val placeOrder = PlaceOrderUseCase(cart, orders)
 }
 

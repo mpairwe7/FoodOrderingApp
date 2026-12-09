@@ -22,6 +22,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -45,17 +46,18 @@ import me.mpairwelauben.food.shared.OrderLine
 import me.mpairwelauben.food.shared.OrderStatus
 import me.mpairwelauben.food.shared.Ugx
 import me.mpairwelauben.food.ui.ViewModels
+import me.mpairwelauben.food.ui.headline
 import me.mpairwelauben.food.ui.theme.FoodTheme
 
 @Composable
 fun OrderRoute(onBackToMenu: () -> Unit, viewModel: OrderViewModel = viewModel(factory = ViewModels.order)) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    OrderScreen(state, onBackToMenu)
+    OrderScreen(state, onBackToMenu, viewModel::cancel)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun OrderScreen(state: OrderUiState, onBackToMenu: () -> Unit) {
+fun OrderScreen(state: OrderUiState, onBackToMenu: () -> Unit, onCancel: () -> Unit) {
     Scaffold(topBar = { TopAppBar(title = { Text(stringResource(R.string.order_status)) }) }) { padding ->
         val order = state.order
         if (order == null) {
@@ -73,7 +75,7 @@ fun OrderScreen(state: OrderUiState, onBackToMenu: () -> Unit) {
             )
             if (!order.status.isFinal) Text(state.connection.label(), style = MaterialTheme.typography.bodySmall)
 
-            if (order.status == OrderStatus.PAYMENT_FAILED || order.status == OrderStatus.CANCELLED) {
+            if (order.status in setOf(OrderStatus.PAYMENT_FAILED, OrderStatus.PAYMENT_EXPIRED, OrderStatus.CANCELLED)) {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
                     Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Outlined.Info, contentDescription = null)
@@ -86,7 +88,15 @@ fun OrderScreen(state: OrderUiState, onBackToMenu: () -> Unit) {
                 OrderFlow.steps.forEachIndexed { index, step -> StepRow(step, done = index <= reached) }
             }
 
+            if (order.status == OrderStatus.AWAITING_PAYMENT) {
+                OutlinedButton(onClick = onCancel, enabled = state.canCancel, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.cancel_payment_request))
+                }
+                if (state.cancelFailed) Text(stringResource(R.string.cancel_failed), color = MaterialTheme.colorScheme.error)
+            }
+
             Spacer(Modifier.height(8.dp))
+            if (order.deliveryAddress.isNotEmpty()) Text(stringResource(R.string.deliver_to, order.deliveryAddress))
             order.lines.forEach { Text("${it.quantity} × ${it.name}") }
             Text(stringResource(R.string.paid_total, order.total.format()), style = MaterialTheme.typography.titleMedium)
 
@@ -114,19 +124,6 @@ private fun StepRow(step: OrderStatus, done: Boolean) {
 }
 
 @Composable
-private fun OrderStatus.headline(): String = stringResource(
-    when (this) {
-        OrderStatus.AWAITING_PAYMENT -> R.string.status_awaiting_payment
-        OrderStatus.PAID -> R.string.status_paid
-        OrderStatus.PREPARING -> R.string.status_preparing
-        OrderStatus.OUT_FOR_DELIVERY -> R.string.status_out_for_delivery
-        OrderStatus.DELIVERED -> R.string.status_delivered
-        OrderStatus.PAYMENT_FAILED -> R.string.status_payment_failed
-        OrderStatus.CANCELLED -> R.string.status_cancelled
-    },
-)
-
-@Composable
 private fun ConnectionState.label(): String = when (this) {
     ConnectionState.Live -> stringResource(R.string.tracking_live)
     ConnectionState.Connecting -> stringResource(R.string.tracking_connecting)
@@ -145,12 +142,14 @@ private fun OrderScreenPreview() {
                     subtotal = Ugx(8_000),
                     delivery = Ugx(3_000),
                     payer = "+256772123456",
+                    deliveryAddress = "Plot 12, Ntinda, opposite Shell",
                     status = OrderStatus.PREPARING,
                     updatedAt = 0,
                 ),
                 connection = ConnectionState.Live,
             ),
             onBackToMenu = {},
+            onCancel = {},
         )
     }
 }
