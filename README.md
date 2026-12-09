@@ -29,9 +29,11 @@ If the cart changed since that attempt, the server refuses the old key (`409`). 
 
 **The server sets the price.** The app sends item ids and quantities only. The server prices the order from its own menu and checks stock, quantity limits and the phone number, so a modified client can't change what it pays.
 
+**Only the customer can read their order.** Placing an order returns a random access token to that client only. Reading the order or tracking it needs `Authorization: Bearer <token>`, and a wrong token looks exactly like an unknown order. An order id that leaks through a URL or a log reveals nothing.
+
 **The order status is a state machine.** `OrderFlow` lists which status may follow which (awaiting payment, paid, preparing, out for delivery, delivered, or payment failed or cancelled). Illegal jumps, such as delivered before paid, are refused on the server.
 
-**Tracking is live and misses nothing.** The order screen opens a WebSocket for that one order. The server sends the current status on every connect, then each change. So a reconnect after a network drop catches up without polling. The socket closes when the order is finished, and 5 seconds after the screen goes away.
+**Tracking is live and misses nothing.** The order screen opens a WebSocket for that one order. The server sends the current status on every connect, then each change, so a reconnect after a network drop catches up without polling. Each order carries a version, and the server never sends a version older than one it already sent, so the screen can't jump back from delivered to paid. The socket closes when the order is finished, and 5 seconds after the screen goes away.
 
 **The menu works offline.** The saved menu shows at once, a download replaces it in a single transaction, and the top bar says when the saved copy is from.
 
@@ -45,6 +47,7 @@ If the cart changed since that attempt, the server refuses the old key (`409`). 
 | Clean Architecture | `app/.../domain` (interfaces and `PlaceOrderUseCase`), `app/.../data` (Room and network implementations) |
 | Offline-first cache | `CachedMenuRepository`, `RoomCartRepository` |
 | Retries and idempotency | `PlaceOrderUseCase`, `InMemoryFoodBackend.place` |
+| Access control | Per-order bearer tokens in `InMemoryFoodBackend.order` and the server routes |
 | REST and WebSockets | `shared/.../FoodApi.kt`, `shared/.../OrderTracker.kt`, `server/.../Application.kt` |
 | Mobile money | `MobileMoneyNumber` (MTN and Airtel Uganda prefixes), payment prompt flow, failure path |
 | Kotlin Multiplatform | `shared` builds for the JVM and iOS; CI runs its tests on both |
