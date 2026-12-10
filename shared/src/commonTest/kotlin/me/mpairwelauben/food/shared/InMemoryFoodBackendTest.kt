@@ -2,6 +2,7 @@ package me.mpairwelauben.food.shared
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
@@ -217,5 +218,50 @@ class InMemoryFoodBackendTest {
     @Test
     fun anOrderSaysWhenItsPaymentRequestExpires() = runTest {
         assertEquals(now + window, placed().order.payBy)
+    }
+
+    @Test
+    fun aChangeTheStoreCannotSaveIsNotMadeAndARetryMakesItOnce() = runTest {
+        val store = FlakyStore()
+        val backend = InMemoryFoodBackend(
+            clock = { now }, newId = { "order-${++nextId}" }, newToken = { "token-$nextId" }, paymentWindowMillis = window, store = store,
+        )
+
+        store.down = true
+        assertFailsWith<IllegalStateException> { backend.place(request()) }
+        store.down = false
+        val placed = assertIs<PlaceResult.Placed>(backend.place(request()))
+        assertTrue(placed.created, "the failed attempt left no order behind for the key")
+
+        val states = backend.watch(placed.order.id, placed.accessToken)!!
+        store.down = true
+        assertFailsWith<IllegalStateException> { backend.advance(placed.order.id, OrderStatus.PAID) }
+        assertEquals(OrderStatus.AWAITING_PAYMENT, backend.order(placed.order.id, placed.accessToken)?.status)
+        assertEquals(OrderStatus.AWAITING_PAYMENT, states.value.status, "trackers never saw the change")
+        now += window
+        assertFailsWith<IllegalStateException> { backend.order(placed.order.id, placed.accessToken) }
+
+        store.down = false
+        val expired = backend.order(placed.order.id, placed.accessToken)!!
+        assertEquals(OrderStatus.PAYMENT_EXPIRED, expired.status)
+        assertEquals(1, expired.version, "only the change that was saved counts")
+        assertEquals(listOf(expired), store.saved.values.map { it.order }, "the store holds what the backend shows")
+    }
+
+    private class FlakyStore : OrderStore {
+        var down = false
+        val saved = mutableMapOf<String, StoredOrder>()
+
+        override suspend fun load() = saved.values.toList()
+
+        override suspend fun insert(stored: StoredOrder) {
+            check(!down) { "store is down" }
+            saved[stored.order.id] = stored
+        }
+
+        override suspend fun update(order: Order) {
+            check(!down) { "store is down" }
+            saved[order.id] = saved.getValue(order.id).copy(order = order)
+        }
     }
 }

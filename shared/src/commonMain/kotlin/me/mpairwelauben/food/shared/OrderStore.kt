@@ -1,0 +1,22 @@
+package me.mpairwelauben.food.shared
+
+/** Keeps orders across restarts. The backend writes a change here before anyone can see it. */
+interface OrderStore {
+    suspend fun load(): List<StoredOrder>
+
+    /** A new order with its token and checkout key. */
+    suspend fun insert(stored: StoredOrder)
+
+    /** A status change. [Order.version] is one above the stored one, and the store refuses anything else. */
+    suspend fun update(order: Order)
+
+    /** Keeps nothing, so orders last as long as the process. */
+    object None : OrderStore {
+        override suspend fun load() = emptyList<StoredOrder>()
+        override suspend fun insert(stored: StoredOrder) {}
+        override suspend fun update(order: Order) {}
+    }
+}
+
+/** An order with what the backend needs to answer for it after a restart. */
+data class StoredOrder(val order: Order, val accessToken: String, val idempotencyKey: String, val fingerprint: String)

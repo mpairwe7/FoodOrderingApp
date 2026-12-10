@@ -27,6 +27,9 @@ sealed interface CancelResult {
  * A payment request that isn't approved within [paymentWindowMillis] expires. Every read applies the expiry
  * lazily, so correctness never depends on [expireStalePayments] running on time; the sweeper only makes sure
  * live trackers hear about it.
+ *
+ * Every change is written to [store] first, under the same lock. If that write fails, nothing changes here and the
+ * exception reaches the caller, so a retry with the same idempotency key is safe. Call [restore] once, before serving.
  */
 class InMemoryFoodBackend(
     private val menu: List<MenuItem> = SampleMenu.items,
@@ -34,6 +37,7 @@ class InMemoryFoodBackend(
     private val newId: () -> String,
     private val newToken: () -> String,
     private val paymentWindowMillis: Long = DEFAULT_PAYMENT_WINDOW_MILLIS,
+    private val store: OrderStore = OrderStore.None,
 ) {
     private val mutex = Mutex()
     private val menuById = menu.associateBy { it.id }
@@ -43,6 +47,11 @@ class InMemoryFoodBackend(
     private val live = mutableMapOf<String, MutableStateFlow<Order>>() // order id -> its latest state
 
     fun menu() = MenuResponse(menu, SampleMenu.UPDATED_AT)
+
+    /** Loads the orders [store] keeps and returns them as stored. */
+    suspend fun restore(): List<Order> = mutex.withLock {
+        store.load().onEach(::remember).map { it.order }
+    }
 
     /** The order, but only for the holder of its access token. Unknown id and wrong token look the same. */
     suspend fun order(id: String, accessToken: String?): Order? = mutex.withLock {
@@ -71,7 +80,7 @@ class InMemoryFoodBackend(
         if (accessToken == null || tokens[id] != accessToken) return@withLock CancelResult.NotFound
         val order = current(id)!!
         if (order.status != OrderStatus.AWAITING_PAYMENT) return@withLock CancelResult.TooLate(order)
-        CancelResult.Cancelled(store(order, OrderStatus.CANCELLED))
+        CancelResult.Cancelled(move(order, OrderStatus.CANCELLED))
     }
 
     suspend fun place(request: PlaceOrderRequest): PlaceResult = mutex.withLock {
@@ -116,7 +125,7 @@ class InMemoryFoodBackend(
         }
         // Anyone can type anyone's number at checkout, so a number gets only a few prompts per payment window.
         // Cancelled and paid orders count too: each one sent a prompt, and cancelling must not buy another.
-        // shortcut: scans every order, index them by payer once orders live in a database.
+        // shortcut: scans every order held in memory, keep them indexed by payer once that scan shows up in latency.
         val now = clock()
         val recentPrompts = orders.values.count { it.payer == payer.e164 && (it.payBy ?: 0) > now }
         if (recentPrompts >= MAX_PROMPTS_PER_NUMBER) {
@@ -128,35 +137,42 @@ class InMemoryFoodBackend(
             payBy = now + paymentWindowMillis,
         )
 
-        val token = newToken()
-        orders[order.id] = order
-        tokens[order.id] = token
-        checkouts[request.idempotencyKey] = fingerprint to order.id
-        live[order.id] = MutableStateFlow(order)
-        PlaceResult.Placed(order, token, created = true)
+        val stored = StoredOrder(order, newToken(), request.idempotencyKey, fingerprint)
+        store.insert(stored)
+        remember(stored)
+        PlaceResult.Placed(order, stored.accessToken, created = true)
     }
 
     /** Moves an order on. Returns null for an unknown order or a jump [OrderFlow] doesn't allow. */
     suspend fun advance(id: String, to: OrderStatus): Order? = mutex.withLock {
         val current = current(id) ?: return@withLock null
         if (!OrderFlow.canMove(current.status, to)) return@withLock null
-        store(current, to)
+        move(current, to)
     }
 
     /** The order as it stands now, with an overdue payment request expired first. Call only under [mutex]. */
-    private fun current(id: String): Order? {
+    private suspend fun current(id: String): Order? {
         val order = orders[id] ?: return null
-        return if (isStale(order)) store(order, OrderStatus.PAYMENT_EXPIRED) else order
+        return if (isStale(order)) move(order, OrderStatus.PAYMENT_EXPIRED) else order
     }
 
     private fun isStale(order: Order) =
         order.status == OrderStatus.AWAITING_PAYMENT && clock() - order.updatedAt >= paymentWindowMillis
 
-    private fun store(order: Order, to: OrderStatus): Order =
+    private suspend fun move(order: Order, to: OrderStatus): Order =
         order.copy(status = to, updatedAt = clock(), version = order.version + 1).also {
+            store.update(it)
             orders[it.id] = it
             live.getValue(it.id).value = it
         }
+
+    private fun remember(stored: StoredOrder) {
+        val order = stored.order
+        orders[order.id] = order
+        tokens[order.id] = stored.accessToken
+        checkouts[stored.idempotencyKey] = stored.fingerprint to order.id
+        live[order.id] = MutableStateFlow(order)
+    }
 
     private fun invalid(code: OrderProblem.Code, message: String, itemName: String? = null, lines: List<OrderLine>? = null) =
         PlaceResult.Rejected(OrderProblem(OrderProblem.Reason.INVALID_ORDER, message, code, itemName, lines))
