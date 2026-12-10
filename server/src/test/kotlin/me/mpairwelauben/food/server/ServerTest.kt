@@ -1,10 +1,14 @@
 package me.mpairwelauben.food.server
 
+import io.ktor.client.request.post
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -32,9 +36,22 @@ class ServerTest {
     private val backend = InMemoryFoodBackend(clock = { 1_000 }, newId = { "order-${++nextId}" }, newToken = { "token-$nextId" })
     private val request = PlaceOrderRequest("checkout-1", listOf(RequestedLine("luwombo", 2)), "0772 123 456", "Plot 12, Ntinda")
 
-    private fun ApplicationTestBuilder.api(): FoodApi {
-        application { module(backend, simulateKitchen = false, sweepPayments = false) }
+    private fun ApplicationTestBuilder.api(ordersPerMinute: Int = 30): FoodApi {
+        application { module(backend, simulateKitchen = false, sweepPayments = false, ordersPerMinute = ordersPerMinute) }
         return FoodApi(createFoodHttpClient(client.engine), baseUrl = "")
+    }
+
+    @Test
+    fun `one address gets a limited number of order requests a minute, and the menu is not limited`() = testApplication {
+        val api = api(ordersPerMinute = 2)
+        api.placeOrder(request)
+        api.placeOrder(request)
+
+        val limited = client.post("/orders")
+        assertEquals(HttpStatusCode.TooManyRequests, limited.status)
+        assertNotNull(limited.headers[HttpHeaders.RetryAfter]?.toLongOrNull(), "says how many seconds to wait")
+        assertEquals(429, assertFailsWith<ApiException> { api.placeOrder(request) }.status, "the app sees the limit as HTTP 429")
+        repeat(5) { api.menu() }
     }
 
     @Test

@@ -9,6 +9,10 @@ import io.ktor.server.application.install
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.server.plugins.origin
+import io.ktor.server.plugins.ratelimit.RateLimit
+import io.ktor.server.plugins.ratelimit.RateLimitName
+import io.ktor.server.plugins.ratelimit.rateLimit
 import io.ktor.server.request.receive
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
@@ -21,6 +25,7 @@ import io.ktor.websocket.CloseReason
 import io.ktor.websocket.Frame
 import io.ktor.websocket.close
 import java.util.UUID
+import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.channels.consumeEach
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -47,8 +52,17 @@ fun Application.module(
     ),
     simulateKitchen: Boolean = true,
     sweepPayments: Boolean = true,
+    ordersPerMinute: Int = 30,
 ) {
     install(ContentNegotiation) { json(FoodJson) }
+    install(RateLimit) {
+        // Carriers put many customers behind one address, so the limit is high enough to stop only a flood.
+        register(ORDERS) {
+            rateLimiter(limit = ordersPerMinute, refillPeriod = 1.minutes)
+            // shortcut: behind a reverse proxy every customer has the proxy's address; read its forwarded header once there is one.
+            requestKey { call -> call.request.origin.remoteAddress }
+        }
+    }
     install(WebSockets) {
         // A phone that drops off the network sends no goodbye; pings find the dead socket so it can be freed.
         pingPeriodMillis = 15_000
@@ -70,21 +84,23 @@ fun Application.module(
 
         get("/menu") { call.respond(backend.menu()) }
 
-        post("/orders") {
-            when (val result = backend.place(call.receive<PlaceOrderRequest>())) {
-                is PlaceResult.Placed -> {
-                    if (result.created && simulateKitchen) kitchen.cook(result.order)
-                    call.respond(
-                        if (result.created) HttpStatusCode.Created else HttpStatusCode.OK,
-                        PlacedOrder(result.order, result.accessToken),
-                    )
-                }
-                is PlaceResult.Rejected -> {
-                    val status = when (result.problem.reason) {
-                        OrderProblem.Reason.KEY_REUSED -> HttpStatusCode.Conflict
-                        OrderProblem.Reason.INVALID_ORDER -> HttpStatusCode.UnprocessableEntity
+        rateLimit(ORDERS) {
+            post("/orders") {
+                when (val result = backend.place(call.receive<PlaceOrderRequest>())) {
+                    is PlaceResult.Placed -> {
+                        if (result.created && simulateKitchen) kitchen.cook(result.order)
+                        call.respond(
+                            if (result.created) HttpStatusCode.Created else HttpStatusCode.OK,
+                            PlacedOrder(result.order, result.accessToken),
+                        )
                     }
-                    call.respond(status, result.problem)
+                    is PlaceResult.Rejected -> {
+                        val status = when (result.problem.reason) {
+                            OrderProblem.Reason.KEY_REUSED -> HttpStatusCode.Conflict
+                            OrderProblem.Reason.INVALID_ORDER -> HttpStatusCode.UnprocessableEntity
+                        }
+                        call.respond(status, result.problem)
+                    }
                 }
             }
         }
@@ -123,6 +139,8 @@ fun Application.module(
         }
     }
 }
+
+private val ORDERS = RateLimitName("orders")
 
 /** The token from `Authorization: Bearer <token>`, or null. */
 private fun ApplicationCall.bearerToken(): String? =
