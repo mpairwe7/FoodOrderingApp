@@ -63,15 +63,41 @@ class InMemoryFoodBackendTest {
         val otherAddress = assertIs<PlaceResult.Rejected>(backend.place(request(address = "Kira town, near the market")))
         assertEquals(OrderProblem.Reason.KEY_REUSED, otherItems.problem.reason)
         assertEquals(OrderProblem.Reason.KEY_REUSED, otherAddress.problem.reason)
+        assertEquals(OrderProblem.Code.KEY_REUSED, otherItems.problem.code)
+    }
+
+    private fun assertRefused(code: OrderProblem.Code, request: PlaceOrderRequest) = runTest {
+        val problem = assertIs<PlaceResult.Rejected>(backend.place(request)).problem
+        assertEquals(code, problem.code)
+        assertEquals(OrderProblem.Reason.INVALID_ORDER, problem.reason)
+        assertEquals(0, nextId, "a refused order is never created")
     }
 
     @Test
-    fun refusesSoldOutItemsBadNumbersEmptyCartsAndMissingAddresses() = runTest {
-        assertIs<PlaceResult.Rejected>(backend.place(request(key = "a", lines = listOf("kikomando" to 1))))
-        assertIs<PlaceResult.Rejected>(backend.place(request(key = "b", phone = "0412123456")))
-        assertIs<PlaceResult.Rejected>(backend.place(request(key = "c", lines = emptyList())))
-        assertIs<PlaceResult.Rejected>(backend.place(request(key = "d", lines = listOf("rolex" to 0))))
-        assertIs<PlaceResult.Rejected>(backend.place(request(key = "e", address = "  ab  ")))
+    fun aNumberThatIsNotMtnOrAirtelUgandaIsRefusedAsPhone() = assertRefused(OrderProblem.Code.PHONE, request(phone = "0412123456"))
+
+    @Test
+    fun aTooShortAddressIsRefusedAsAddress() = assertRefused(OrderProblem.Code.ADDRESS, request(address = "  ab  "))
+
+    @Test
+    fun anEmptyCartIsRefusedAsEmptyCart() = assertRefused(OrderProblem.Code.EMPTY_CART, request(lines = emptyList()))
+
+    @Test
+    fun aDishListedTwiceIsRefusedAsDuplicateItem() =
+        assertRefused(OrderProblem.Code.DUPLICATE_ITEM, request(lines = listOf("rolex" to 1, "rolex" to 2)))
+
+    @Test
+    fun aDishNoLongerOnTheMenuIsRefusedAsNotOnMenu() = assertRefused(OrderProblem.Code.NOT_ON_MENU, request(lines = listOf("pizza" to 1)))
+
+    @Test
+    fun aQuantityOutsideTheLimitsIsRefusedAsBadQuantity() = assertRefused(OrderProblem.Code.BAD_QUANTITY, request(lines = listOf("rolex" to 0)))
+
+    @Test
+    fun aSoldOutDishIsRefusedWithItsName() = runTest {
+        val problem = assertIs<PlaceResult.Rejected>(backend.place(request(lines = listOf("rolex" to 1, "kikomando" to 1)))).problem
+
+        assertEquals(OrderProblem.Code.SOLD_OUT, problem.code)
+        assertEquals("Kikomando", problem.itemName)
     }
 
     @Test
@@ -138,6 +164,7 @@ class InMemoryFoodBackendTest {
 
         val refused = assertIs<PlaceResult.Rejected>(backend.place(request(key = "one-too-many")))
         assertEquals(OrderProblem.Reason.INVALID_ORDER, refused.problem.reason)
+        assertEquals(OrderProblem.Code.TOO_MANY_PROMPTS, refused.problem.code)
         placed(request(key = "someone-else", phone = "0702123456"))
         placed(request(key = "k0")) // a retry of an accepted checkout still gets its order back
 

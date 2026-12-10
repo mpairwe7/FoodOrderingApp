@@ -64,6 +64,8 @@ class ServerTest {
 
         assertEquals(OrderProblem.Reason.KEY_REUSED, reused.problem.reason)
         assertEquals(OrderProblem.Reason.INVALID_ORDER, badPhone.problem.reason)
+        assertEquals(OrderProblem.Code.KEY_REUSED, reused.problem.code)
+        assertEquals(OrderProblem.Code.PHONE, badPhone.problem.code)
     }
 
     @Test

@@ -84,22 +84,29 @@ class InMemoryFoodBackend(
             return@withLock if (seenFingerprint == fingerprint) {
                 PlaceResult.Placed(current(orderId)!!, tokens.getValue(orderId), created = false)
             } else {
-                rejected(OrderProblem.Reason.KEY_REUSED, "This checkout was already used for a different order")
+                val problem = OrderProblem(OrderProblem.Reason.KEY_REUSED, "This checkout was already used for a different order", OrderProblem.Code.KEY_REUSED)
+                PlaceResult.Rejected(problem)
             }
         }
 
         val payer = MobileMoneyNumber.parse(request.payerPhone)
-            ?: return@withLock invalid("Enter an MTN or Airtel Uganda number")
+            ?: return@withLock invalid(OrderProblem.Code.PHONE, "Enter an MTN or Airtel Uganda number")
         if (address == null) {
-            return@withLock invalid("Enter a delivery address or landmark of ${DeliveryAddress.MIN_LENGTH} to ${DeliveryAddress.MAX_LENGTH} characters")
+            val message = "Enter a delivery address or landmark of ${DeliveryAddress.MIN_LENGTH} to ${DeliveryAddress.MAX_LENGTH} characters"
+            return@withLock invalid(OrderProblem.Code.ADDRESS, message)
         }
-        if (request.lines.isEmpty()) return@withLock invalid("Your cart is empty")
-        if (request.lines.distinctBy { it.itemId }.size != request.lines.size) return@withLock invalid("Each item may appear once")
+        if (request.lines.isEmpty()) return@withLock invalid(OrderProblem.Code.EMPTY_CART, "Your cart is empty")
+        if (request.lines.distinctBy { it.itemId }.size != request.lines.size) {
+            return@withLock invalid(OrderProblem.Code.DUPLICATE_ITEM, "Each item may appear once")
+        }
 
         val lines = request.lines.map { requested ->
-            val item = menuById[requested.itemId] ?: return@withLock invalid("An item in your cart is no longer on the menu")
-            if (!item.available) return@withLock invalid("${item.name} is sold out")
-            if (requested.quantity !in 1..Cart.MAX_QUANTITY) return@withLock invalid("Quantities must be 1 to ${Cart.MAX_QUANTITY}")
+            val item = menuById[requested.itemId]
+                ?: return@withLock invalid(OrderProblem.Code.NOT_ON_MENU, "An item in your cart is no longer on the menu")
+            if (!item.available) return@withLock invalid(OrderProblem.Code.SOLD_OUT, "${item.name} is sold out", itemName = item.name)
+            if (requested.quantity !in 1..Cart.MAX_QUANTITY) {
+                return@withLock invalid(OrderProblem.Code.BAD_QUANTITY, "Quantities must be 1 to ${Cart.MAX_QUANTITY}")
+            }
             OrderLine(item.id, item.name, requested.quantity, item.price)
         }
         // Anyone can type anyone's number at checkout, so a number gets only a few prompts per payment window.
@@ -108,7 +115,7 @@ class InMemoryFoodBackend(
         val now = clock()
         val recentPrompts = orders.values.count { it.payer == payer.e164 && (it.payBy ?: 0) > now }
         if (recentPrompts >= MAX_PROMPTS_PER_NUMBER) {
-            return@withLock invalid("Too many payment requests were sent to this number. Try again in a few minutes")
+            return@withLock invalid(OrderProblem.Code.TOO_MANY_PROMPTS, "Too many payment requests were sent to this number. Try again in a few minutes")
         }
 
         val quote = Pricing.quote(lines.fold(Ugx.ZERO) { sum, line -> sum + line.unitPrice * line.quantity })
@@ -147,9 +154,8 @@ class InMemoryFoodBackend(
             live.getValue(it.id).value = it
         }
 
-    private fun invalid(message: String) = rejected(OrderProblem.Reason.INVALID_ORDER, message)
-
-    private fun rejected(reason: OrderProblem.Reason, message: String) = PlaceResult.Rejected(OrderProblem(reason, message))
+    private fun invalid(code: OrderProblem.Code, message: String, itemName: String? = null) =
+        PlaceResult.Rejected(OrderProblem(OrderProblem.Reason.INVALID_ORDER, message, code, itemName))
 
     companion object {
         /** MTN advises capping how long a payment request is chased; five minutes covers a slow USSD approval. */

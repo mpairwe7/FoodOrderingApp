@@ -3,7 +3,11 @@ package me.mpairwelauben.food.shared
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
-val FoodJson = Json { ignoreUnknownKeys = true }
+val FoodJson = Json {
+    ignoreUnknownKeys = true
+    // A refusal code added after this build reads as OrderProblem.Code.OTHER instead of failing the whole reply.
+    coerceInputValues = true
+}
 
 @Serializable
 data class RequestedLine(val itemId: String, val quantity: Int)
@@ -28,9 +32,21 @@ data class PlaceOrderRequest(
 @Serializable
 data class PlacedOrder(val order: Order, val accessToken: String)
 
-/** Body of a 4xx answer to `POST /orders`. */
+/**
+ * Body of a 4xx answer to `POST /orders`. The client acts on [reason], explains [code] in the customer's language,
+ * and keeps [message] for logs. App builds older than [code] show [message], which is English.
+ */
 @Serializable
-data class OrderProblem(val reason: Reason, val message: String) {
+data class OrderProblem(
+    val reason: Reason,
+    val message: String,
+    val code: Code = Code.OTHER,
+    /** The dish, for [Code.SOLD_OUT]. */
+    val itemName: String? = null,
+) {
     @Serializable
     enum class Reason { INVALID_ORDER, KEY_REUSED }
+
+    @Serializable
+    enum class Code { OTHER, PHONE, ADDRESS, EMPTY_CART, DUPLICATE_ITEM, NOT_ON_MENU, SOLD_OUT, BAD_QUANTITY, PRICE_CHANGED, TOO_MANY_PROMPTS, KEY_REUSED }
 }
