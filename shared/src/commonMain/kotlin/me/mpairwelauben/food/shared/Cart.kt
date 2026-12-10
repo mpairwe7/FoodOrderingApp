@@ -31,6 +31,12 @@ data class Cart(val lines: List<CartLine> = emptyList()) {
         return Cart(lines.map { if (it.itemId == line.itemId) merged else it })
     }
 
+    /** Takes the server's price and name for each dish it priced. Other lines stay as they are. */
+    fun reprice(priced: List<OrderLine>): Cart {
+        val byId = priced.associateBy { it.itemId }
+        return Cart(lines.map { line -> byId[line.itemId]?.let { line.copy(name = it.name, unitPrice = it.unitPrice) } ?: line })
+    }
+
     fun removeOne(itemId: String): Cart = Cart(
         lines.mapNotNull { line ->
             when {

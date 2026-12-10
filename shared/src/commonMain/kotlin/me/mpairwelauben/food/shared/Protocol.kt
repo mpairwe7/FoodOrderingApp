@@ -13,7 +13,7 @@ val FoodJson = Json {
 data class RequestedLine(val itemId: String, val quantity: Int)
 
 /**
- * Body of `POST /orders`. The client sends item ids and quantities only; the server prices the order
+ * Body of `POST /orders`. The client sends item ids and quantities; the server prices the order
  * from its own menu. [idempotencyKey] stays the same across retries of one checkout, so a retry after
  * a dropped response returns the first order instead of charging twice.
  */
@@ -23,6 +23,8 @@ data class PlaceOrderRequest(
     val lines: List<RequestedLine>,
     val payerPhone: String,
     val deliveryAddress: String,
+    /** The total the customer saw. The server refuses the order if its own total differs. Null from older app builds. */
+    val expectedTotal: Ugx? = null,
 )
 
 /**
@@ -43,6 +45,8 @@ data class OrderProblem(
     val code: Code = Code.OTHER,
     /** The dish, for [Code.SOLD_OUT]. */
     val itemName: String? = null,
+    /** The server's price for every line asked for, for [Code.PRICE_CHANGED]. */
+    val lines: List<OrderLine>? = null,
 ) {
     @Serializable
     enum class Reason { INVALID_ORDER, KEY_REUSED }

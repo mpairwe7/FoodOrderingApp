@@ -109,6 +109,11 @@ class InMemoryFoodBackend(
             }
             OrderLine(item.id, item.name, requested.quantity, item.price)
         }
+        val quote = Pricing.quote(lines.fold(Ugx.ZERO) { sum, line -> sum + line.unitPrice * line.quantity })
+        // The customer approves the prompt's amount, so it must be the one they saw. A refusal here sends no prompt.
+        if (request.expectedTotal != null && request.expectedTotal != quote.total) {
+            return@withLock invalid(OrderProblem.Code.PRICE_CHANGED, "Prices have changed. The total is now ${quote.total.format()}", lines = lines)
+        }
         // Anyone can type anyone's number at checkout, so a number gets only a few prompts per payment window.
         // Cancelled and paid orders count too: each one sent a prompt, and cancelling must not buy another.
         // shortcut: scans every order, index them by payer once orders live in a database.
@@ -118,7 +123,6 @@ class InMemoryFoodBackend(
             return@withLock invalid(OrderProblem.Code.TOO_MANY_PROMPTS, "Too many payment requests were sent to this number. Try again in a few minutes")
         }
 
-        val quote = Pricing.quote(lines.fold(Ugx.ZERO) { sum, line -> sum + line.unitPrice * line.quantity })
         val order = Order(
             newId(), lines, quote.subtotal, quote.delivery, payer.e164, address.value, OrderStatus.AWAITING_PAYMENT, now,
             payBy = now + paymentWindowMillis,
@@ -154,8 +158,8 @@ class InMemoryFoodBackend(
             live.getValue(it.id).value = it
         }
 
-    private fun invalid(code: OrderProblem.Code, message: String, itemName: String? = null) =
-        PlaceResult.Rejected(OrderProblem(OrderProblem.Reason.INVALID_ORDER, message, code, itemName))
+    private fun invalid(code: OrderProblem.Code, message: String, itemName: String? = null, lines: List<OrderLine>? = null) =
+        PlaceResult.Rejected(OrderProblem(OrderProblem.Reason.INVALID_ORDER, message, code, itemName, lines))
 
     companion object {
         /** MTN advises capping how long a payment request is chased; five minutes covers a slow USSD approval. */

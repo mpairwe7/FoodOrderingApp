@@ -44,6 +44,17 @@ class CartTest {
     }
 
     @Test
+    fun repricingTakesTheServersPriceAndNameAndLeavesOtherLinesAlone() {
+        val cart = Cart().add(rolex).add(rolex).add(luwombo)
+
+        val repriced = cart.reprice(listOf(OrderLine(rolex.id, "Rolex with avocado", 2, Ugx(4_500))))
+
+        assertEquals(CartLine(rolex.id, "Rolex with avocado", Ugx(4_500), 2), repriced.lines[0])
+        assertEquals(cart.lines[1], repriced.lines[1])
+        assertEquals(Ugx(34_000), repriced.subtotal)
+    }
+
+    @Test
     fun puttingAnOrderedLineBackAddsToWhatIsThereUpToTheLimit() {
         val again = CartLine(rolex.id, rolex.name, rolex.price, quantity = 2)
 

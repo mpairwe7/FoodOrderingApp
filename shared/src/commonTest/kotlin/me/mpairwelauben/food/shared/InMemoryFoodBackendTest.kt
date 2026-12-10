@@ -24,7 +24,8 @@ class InMemoryFoodBackendTest {
         lines: List<Pair<String, Int>> = listOf("rolex" to 2),
         phone: String = "0772123456",
         address: String = "Plot 12, Ntinda, opposite Shell",
-    ) = PlaceOrderRequest(key, lines.map { (id, qty) -> RequestedLine(id, qty) }, phone, address)
+        expectedTotal: Ugx? = null,
+    ) = PlaceOrderRequest(key, lines.map { (id, qty) -> RequestedLine(id, qty) }, phone, address, expectedTotal)
 
     private suspend fun placed(request: PlaceOrderRequest = request()) = assertIs<PlaceResult.Placed>(backend.place(request))
 
@@ -174,6 +175,43 @@ class InMemoryFoodBackendTest {
 
         now += window
         placed(request(key = "next-window"))
+    }
+
+    @Test
+    fun aTotalTheServerNoLongerChargesIsRefusedWithItsPricesAndSendsNoPrompt() = runTest {
+        val stale = request(lines = listOf("rolex" to 2, "tea" to 1), expectedTotal = Ugx(12_000))
+
+        val problem = assertIs<PlaceResult.Rejected>(backend.place(stale)).problem
+
+        assertEquals(OrderProblem.Code.PRICE_CHANGED, problem.code)
+        assertEquals(OrderProblem.Reason.INVALID_ORDER, problem.reason)
+        assertEquals(listOf(OrderLine("rolex", "Rolex", 2, Ugx(4_000)), OrderLine("tea", "African tea", 1, Ugx(2_500))), problem.lines)
+        assertEquals(0, nextId, "no order was created")
+    }
+
+    @Test
+    fun aRefusedTotalDoesNotUseUpTheNumbersPaymentRequests() = runTest {
+        repeat(InMemoryFoodBackend.MAX_PROMPTS_PER_NUMBER) {
+            assertIs<PlaceResult.Rejected>(backend.place(request(key = "stale-$it", expectedTotal = Ugx(1))))
+        }
+
+        placed(request(key = "fresh", expectedTotal = Ugx(11_000)))
+    }
+
+    @Test
+    fun aMatchingTotalOrNoTotalFromAnOlderAppPlacesTheOrder() = runTest {
+        assertEquals(Ugx(11_000), placed(request(key = "matching", expectedTotal = Ugx(11_000))).order.total)
+        placed(request(key = "older-app", expectedTotal = null))
+    }
+
+    @Test
+    fun aRetryOfAPlacedOrderReturnsItWhateverTotalItCarries() = runTest {
+        val first = placed(request(expectedTotal = Ugx(11_000)))
+
+        val retry = placed(request(expectedTotal = Ugx(1)))
+
+        assertEquals(first.order.id, retry.order.id)
+        assertFalse(retry.created)
     }
 
     @Test

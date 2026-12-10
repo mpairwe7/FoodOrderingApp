@@ -16,6 +16,7 @@ import me.mpairwelauben.food.shared.ApiException
 import me.mpairwelauben.food.shared.ConnectionState
 import me.mpairwelauben.food.shared.FoodApi
 import me.mpairwelauben.food.shared.InMemoryFoodBackend
+import me.mpairwelauben.food.shared.OrderLine
 import me.mpairwelauben.food.shared.OrderProblem
 import me.mpairwelauben.food.shared.OrderRejected
 import me.mpairwelauben.food.shared.OrderStatus
@@ -55,17 +56,20 @@ class ServerTest {
     }
 
     @Test
-    fun `refuses a reused key and an invalid phone number`() = testApplication {
+    fun `refuses a reused key, an invalid phone number and a stale total, saying which`() = testApplication {
         val api = api()
         api.placeOrder(request)
 
         val reused = assertFailsWith<OrderRejected> { api.placeOrder(request.copy(lines = listOf(RequestedLine("tea", 1)))) }
         val badPhone = assertFailsWith<OrderRejected> { api.placeOrder(request.copy(idempotencyKey = "checkout-2", payerPhone = "123")) }
+        val stale = assertFailsWith<OrderRejected> { api.placeOrder(request.copy(idempotencyKey = "checkout-3", expectedTotal = Ugx(53_000))) }
 
         assertEquals(OrderProblem.Reason.KEY_REUSED, reused.problem.reason)
         assertEquals(OrderProblem.Reason.INVALID_ORDER, badPhone.problem.reason)
         assertEquals(OrderProblem.Code.KEY_REUSED, reused.problem.code)
         assertEquals(OrderProblem.Code.PHONE, badPhone.problem.code)
+        assertEquals(OrderProblem.Code.PRICE_CHANGED, stale.problem.code)
+        assertEquals(listOf(OrderLine("luwombo", "Chicken luwombo", 2, Ugx(25_000))), stale.problem.lines)
     }
 
     @Test
