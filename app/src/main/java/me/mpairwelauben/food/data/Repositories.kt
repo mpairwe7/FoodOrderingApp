@@ -55,7 +55,7 @@ class RoomCartRepository(
     override suspend fun add(item: MenuItem) = dao.updateCart { it.add(item) }
     override suspend fun increase(itemId: String) = dao.updateCart { it.increase(itemId) }
     override suspend fun removeOne(itemId: String) = dao.updateCart { it.removeOne(itemId) }
-    override suspend fun clear() = dao.clearCart()
+    override suspend fun finishCheckout() = dao.finishCheckout(newKey)
 
     override suspend fun addAgain(lines: List<OrderLine>) = dao.updateCart { cart ->
         lines.fold(cart) { sum, line -> sum.addLine(CartLine(line.itemId, line.name, line.unitPrice, line.quantity)) }
@@ -93,8 +93,10 @@ class RemoteOrderRepository(
     private val refused = MutableStateFlow<Set<String>>(emptySet())
 
     override val activeOrder: Flow<ActiveOrder?> = combine(dao.observeOrders(), unsaved, refused) { saved, notYetSaved, refused ->
-        val savedIds = saved.map { it.id }.toSet()
-        (saved + notYetSaved.values.filter { it.id !in savedIds })
+        // A copy the phone couldn't save can be newer than the saved one, and its order newer than any saved order.
+        (saved + notYetSaved.values).groupBy { it.id }.values
+            .map { copies -> copies.maxBy { it.version }.copy(placedAt = copies.minOf { it.placedAt }) }
+            .sortedByDescending { it.placedAt }
             .firstOrNull { !it.status.isFinal && it.id !in refused }
             ?.let { ActiveOrder(it.id, it.accessToken, it.status) }
     }
@@ -116,9 +118,11 @@ class RemoteOrderRepository(
     /** Saves the server's copy. If that fails, live tracking carries on and the order is kept in [unsaved]. */
     private suspend fun save(order: Order, accessToken: String) {
         val entity = OrderEntity(order.id, accessToken, order.status, order.total.shillings, order.updatedAt, order.version)
+        // Replies can arrive out of order. A newer copy that couldn't be saved earlier is the one to write now.
+        val newest = unsaved.value[order.id]?.takeIf { it.version > entity.version } ?: entity
         try {
-            dao.saveOrder(entity)
-            unsaved.update { it - order.id }
+            dao.saveOrder(newest)
+            unsaved.update { all -> if ((all[order.id]?.version ?: -1) > newest.version) all else all - order.id }
         } catch (e: CancellationException) {
             throw e
         } catch (ignored: Exception) {

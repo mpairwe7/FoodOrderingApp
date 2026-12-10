@@ -26,6 +26,7 @@ Chosen option: "Send an idempotency key per checkout, retry with the same key, a
 * `PlaceOrderUseCase` retries network failures up to three times with backoff, using the same key.
 * The server stores the key with a fingerprint of the request (items, quantities, payer). The same key and fingerprint return the existing order with HTTP 200; a new key creates one with 201.
 * The same key with a different fingerprint is refused with 409. The app starts one fresh checkout by itself.
+* After an order is placed, the phone empties the cart and replaces the key in one database transaction (`FoodDao.finishCheckout`). If that fails, the cart keeps its items and its key, so paying again returns the same order.
 * The request carries item ids and quantities only. The server prices it from its menu and refuses sold-out items, bad quantities and invalid phone numbers with 422.
 
 ### Consequences
@@ -38,4 +39,4 @@ Chosen option: "Send an idempotency key per checkout, retry with the same key, a
 ## Confirmation
 
 `InMemoryFoodBackendTest` covers same-key retries, key reuse and server-side validation.
-`PlaceOrderUseCaseTest` covers lost replies, an unreachable server and a changed cart, against the real backend logic.
+`PlaceOrderUseCaseTest` covers lost replies, an unreachable server, a changed cart and a cart that can't be emptied after the order, against the real backend logic. No test runs `finishCheckout` against a real database, so its both-or-neither behaviour rests on Room's `@Transaction`.

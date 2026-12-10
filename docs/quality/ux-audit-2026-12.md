@@ -62,7 +62,7 @@ FOOD-10 to FOOD-14 above, plus: Compose UI and screenshot tests for the three sc
 
 ## Second pass
 
-The first pass read the code. This pass also renders the screens in tests, on a 320dp phone and a 1000dp tablet, at normal and 200% text, and runs the real server. Evidence points at commit `ca35bcf`, the branch before this pass.
+The first pass read the code. This pass also renders the screens in tests and runs the real server. The tests use a 320dp phone at normal and 200% text, and a 1000dp tablet at normal text. Evidence points at commit `ca35bcf`, the branch before this pass.
 
 ### Flow map, second pass
 
@@ -123,11 +123,23 @@ The first pass read the code. This pass also renders the screens in tests, on a 
 - Putting a line back replaced the cart's current price with the old order's price.
 - Three tests claimed more than they checked. The refused-tracking test could hang instead of failing, the silent-connection test did not use the app's own engine, and only the menu was rendered at 200% text.
 
+The automated review of the pushed commits then found eight more, each fixed with a test that fails without the fix:
+- If the cart could not be emptied after an order, the key was still replaced, so paying again placed a second order. If the key could not be replaced, the same cart rebuilt later brought back the old order. The cart and the key now change in one transaction ([ADR-0001](../adr/ADR-0001-idempotent-mobile-money-checkout.md)).
+- The menu banner preferred the saved copy of an order over a newer copy the phone could not save, so it could show an old status.
+- A newer order the phone could not save was offered behind an older saved one.
+- An older reply that saved successfully discarded a newer status the phone was holding.
+- A failure to save the cart on "Put these items back in the cart" crashed the app and left the button dead. It now shows a message and can be tried again.
+- Two fields the customer had emptied were refilled with last time's details after the app was killed.
+- This record said the tablet was tested at 200% text. It is tested at normal text.
+- The silent-connection test passed even if tracking never connected. It now requires Connecting, then Live.
+
+A background security check flagged the request cap as a way to lock a number out. That is a known cost of the cap, and ADR-0006 records why it was accepted.
+
 Verification on 10 December 2026:
 
 | Check | Result |
 |---|---|
-| `./gradlew :shared:jvmTest :server:test :app:testDebugUnitTest` | 71 tests, 0 failed (21 shared, 7 server, 43 app). 43 before this pass |
+| `./gradlew :shared:jvmTest :server:test :app:testDebugUnitTest` | 78 tests, 0 failed (21 shared, 7 server, 50 app). 43 before this pass |
 | `ScreensTest` against the code before the fixes | 10 of its first 11 cases failed, each for the gap it names |
 | `:app:lintDebug` | 0 errors, 3 warnings. The same three as before: two plural suggestions and the missing icon (FOOD-35) |
 | `:app:assembleRelease` (minified) | Builds. The APK is 1.65 MB, 20 KB more than before |

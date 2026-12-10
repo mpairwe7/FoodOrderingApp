@@ -36,6 +36,9 @@ Rate limiting by IP address was rejected as the only control because mobile carr
 * Bad, because a customer who places three orders within five minutes must wait before a fourth.
 * Bad, because a stranger can use up a number's three requests and keep its owner from ordering with it for as long as they keep doing so. The owner sees a clear message, but only proof that the customer owns the number (a one-time code, or Play Integrity) removes this. That is on the roadmap as FOOD-36.
 
+Without proof of ownership, any limit per number can be used to lock that number out, and no limit lets it be flooded. The lockout was accepted as the lesser harm. It costs the owner the use of one number on this service for a while. A flood can cost them money, because one prompt approved by mistake pays for a stranger's order.
+A limit per IP address in front of the cap would not stop the lockout. The lockout takes only three requests in five minutes, and a limit low enough to stop that would also block ordinary customers who share a carrier address.
+
 ## Confirmation
 
 `InMemoryFoodBackendTest.aNumberGetsOnlyAFewPaymentRequestsPerWindow` covers the refusal, another number being unaffected, an idempotent retry, cancelled and paid orders still counting, and the cap lifting in the next window.

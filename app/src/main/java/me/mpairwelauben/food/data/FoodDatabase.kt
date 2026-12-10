@@ -140,6 +140,17 @@ abstract class FoodDao {
         })
     }
 
+    /**
+     * Empties the cart and replaces the checkout key in one step. Done apart, a failure between the two leaves the
+     * old items with a new key, so paying again makes a second order, or an empty cart with the old key, so the
+     * same cart rebuilt later brings back the old order.
+     */
+    @Transaction
+    open suspend fun finishCheckout(newKey: () -> String) {
+        clearCart()
+        updateCheckout(newKey) { it.copy(key = newKey()) }
+    }
+
     /** Changes the checkout row without losing the fields [change] leaves alone. */
     @Transaction
     open suspend fun updateCheckout(newKey: () -> String, change: (CheckoutEntity) -> CheckoutEntity) {

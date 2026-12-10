@@ -133,13 +133,27 @@ class PlaceOrderUseCaseTest {
         val fullDisk = FakeFoodDao().apply { failOrderWrites = true }
         val orders = RemoteOrderRepository(backend.asRemote(), fullDisk, tracker = { _, _ -> emptyFlow() })
         val brokenCart = object : CartRepository by cart {
-            override suspend fun clear() = throw IOException("disk full")
-            override suspend fun newCheckoutKey() = throw IOException("disk full")
+            override suspend fun finishCheckout() = throw IOException("disk full")
         }
 
         val result = PlaceOrderUseCase(brokenCart, orders, waitBeforeRetry = {})("0772 123 456", address)
 
         assertEquals("order-1", assertIs<CheckoutResult.Placed>(result).placed.order.id)
         assertEquals(1, ordersCreated)
+    }
+
+    @Test
+    fun `when the cart can't be emptied after an order, paying again returns that order instead of a second one`() = runTest {
+        cart.add(rolex)
+        val stuck = object : CartRepository by cart {
+            override suspend fun finishCheckout() = throw IOException("disk full")
+        }
+        val pay = PlaceOrderUseCase(stuck, FlakyNetwork(), waitBeforeRetry = {})
+
+        val first = assertIs<CheckoutResult.Placed>(pay("0772 123 456", address))
+        val again = assertIs<CheckoutResult.Placed>(pay("0772 123 456", address))
+
+        assertEquals(first.placed.order.id, again.placed.order.id)
+        assertEquals(1, ordersCreated, "the items never left the cart, so the key must not have changed either")
     }
 }

@@ -8,10 +8,8 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.concurrent.thread
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
-import kotlin.test.assertNull
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.take
-import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import me.mpairwelauben.food.shared.ConnectionState
@@ -54,27 +52,29 @@ class SilentConnectionTest {
         held.forEach { it.close() }
     }
 
-    /** The first three connection states a tracker reports, or null if the third hasn't come after [waitMillis]. */
-    private fun firstStates(waitMillis: Long, pingMillis: Long) = runBlocking {
+    /** The connection states a tracker reports within [waitMillis], up to the first three. */
+    private fun states(waitMillis: Long, pingMillis: Long): List<ConnectionState> = runBlocking {
         val tracker = OrderTracker(
             createFoodHttpClient(foodHttpEngine(pingMillis)),
             urlFor = { "ws://127.0.0.1:${server.localPort}/orders/$it/events" },
         )
+        val seen = mutableListOf<ConnectionState>()
         withTimeoutOrNull(waitMillis) {
-            tracker.track("order-1", "token-1").filterIsInstance<Tracking.Connection>().take(3).toList().map { it.state }
+            tracker.track("order-1", "token-1").filterIsInstance<Tracking.Connection>().take(3).collect { seen += it.state }
         }
+        seen
     }
 
     @Test
     fun `without pings a dead connection keeps claiming to be live`() {
-        assertNull(firstStates(waitMillis = 2_000, pingMillis = 0), "nothing ever follows Connecting and Live")
+        assertEquals(listOf(ConnectionState.Connecting, ConnectionState.Live), states(waitMillis = 2_000, pingMillis = 0), "it connects, and then nothing ever follows Live")
     }
 
     @Test
     fun `with pings a dead connection is noticed and shown as offline`() {
-        val states = firstStates(waitMillis = 10_000, pingMillis = 300)
+        val states = states(waitMillis = 10_000, pingMillis = 300)
 
-        assertEquals(listOf(ConnectionState.Connecting, ConnectionState.Live), states?.take(2))
-        assertIs<ConnectionState.Offline>(states?.last())
+        assertEquals(listOf(ConnectionState.Connecting, ConnectionState.Live), states.take(2))
+        assertIs<ConnectionState.Offline>(states.lastOrNull())
     }
 }

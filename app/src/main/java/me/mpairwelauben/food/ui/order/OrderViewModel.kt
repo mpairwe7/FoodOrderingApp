@@ -22,6 +22,7 @@ data class OrderUiState(
     val connection: ConnectionState = ConnectionState.Connecting,
     val cancelling: Boolean = false,
     val cancelFailed: Boolean = false,
+    val reorderFailed: Boolean = false,
     val orderId: String = order?.id.orEmpty(),
 ) {
     val canCancel: Boolean get() = order?.status == OrderStatus.AWAITING_PAYMENT && !cancelling
@@ -40,6 +41,7 @@ class OrderViewModel(
 
     private val cancel = MutableStateFlow(Cancel())
     private var reordering = false
+    private val reorderFailed = MutableStateFlow(false)
 
     private val tracking = orders.track(orderId, accessToken).runningFold(OrderUiState(orderId = orderId)) { state, update ->
         when (update) {
@@ -49,10 +51,10 @@ class OrderViewModel(
     }
 
     /** Tracking stops 5 s after the screen leaves, and by itself once the order is delivered or failed. */
-    val state: StateFlow<OrderUiState> = combine(tracking, cancel) { tracked, cancel ->
+    val state: StateFlow<OrderUiState> = combine(tracking, cancel, reorderFailed) { tracked, cancel, reorderFailed ->
         // The cancel answer can arrive before the socket's own update; show whichever copy is newer.
         val newest = listOfNotNull(tracked.order, cancel.result).maxByOrNull { it.version }
-        tracked.copy(order = newest, cancelling = cancel.running, cancelFailed = cancel.failed)
+        tracked.copy(order = newest, cancelling = cancel.running, cancelFailed = cancel.failed, reorderFailed = reorderFailed)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), OrderUiState(orderId = orderId))
 
     /** Puts this order's items back in the cart, so a payment that failed can be tried again without rebuilding it. */
@@ -61,8 +63,18 @@ class OrderViewModel(
         // A second tap before the cart screen opens must not add everything twice.
         if (reordering) return
         reordering = true
+        reorderFailed.value = false
         viewModelScope.launch {
-            cart.addAgain(lines)
+            try {
+                cart.addAgain(lines)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // The phone couldn't save the cart (a full disk). Nothing was added, so another try is safe.
+                reordering = false
+                reorderFailed.value = true
+                return@launch
+            }
             then()
         }
     }

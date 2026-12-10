@@ -60,9 +60,10 @@ class CartViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CartUiState())
 
     init {
-        // Suggest last time's details, unless the user already started typing.
-        viewModelScope.launch {
+        // A restored form keeps what the customer left in it, even two fields they emptied on purpose.
+        if (!typed.contains(PHONE) && !typed.contains(ADDRESS)) viewModelScope.launch {
             val saved = cart.savedDetails()
+            // Suggest last time's details, unless the user already started typing.
             form.update { if (it.phone.isEmpty() && it.address.isEmpty()) it.copy(phone = saved.phone, address = saved.address) else it }
             // Kept like anything typed, so editing one field and losing the app doesn't blank the other.
             typed[PHONE] = form.value.phone

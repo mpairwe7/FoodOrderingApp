@@ -50,6 +50,7 @@
     <string name="status_cancelled">The order was cancelled</string>
     <string name="no_money_taken">You haven\'t been charged for this order. If a payment prompt for it still appears on your phone, decline it.</string>
     <string name="order_again">Put these items back in the cart</string>
+    <string name="order_again_failed">Couldn\'t put the items back. Try again.</string>
     <string name="approve_by">Approve it by %1$s. After that the request expires.</string>
     <string name="order_reference">Order %1$s</string>
     <string name="order_not_found">We can\'t find this order any more. If money left your account for it, contact the restaurant and quote this reference.</string>

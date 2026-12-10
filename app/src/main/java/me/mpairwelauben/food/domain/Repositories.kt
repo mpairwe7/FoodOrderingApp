@@ -32,7 +32,9 @@ interface CartRepository {
     suspend fun add(item: MenuItem)
     suspend fun increase(itemId: String)
     suspend fun removeOne(itemId: String)
-    suspend fun clear()
+
+    /** Ends the checkout that placed an order: empties the cart and replaces its key, both or neither. */
+    suspend fun finishCheckout()
 
     /** Puts the lines of an earlier order back in the cart, on top of whatever is in it. */
     suspend fun addAgain(lines: List<OrderLine>)

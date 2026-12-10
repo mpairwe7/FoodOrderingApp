@@ -64,8 +64,8 @@ class PlaceOrderUseCase(
             }
             // The order exists now, so the customer must see it whatever happens to the tidy-up below. A failure
             // there (a full disk) must not reach the retry above, which could place a second order.
-            afterPlacing { cart.clear() }
-            afterPlacing { cart.newCheckoutKey() }
+            // If the cart can't be emptied it keeps its key, so paying for it again returns this order.
+            afterPlacing { cart.finishCheckout() }
             afterPlacing { cart.rememberDetails(CheckoutDetails(rawPhone.trim(), address.value)) }
             return CheckoutResult.Placed(placed)
         }

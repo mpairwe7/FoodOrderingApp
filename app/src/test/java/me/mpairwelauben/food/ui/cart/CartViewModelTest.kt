@@ -93,6 +93,22 @@ class CartViewModelTest {
     }
 
     @Test
+    fun `fields the customer emptied stay empty after a restart`() = runTest {
+        val saved = SavedStateHandle()
+        cart.rememberDetails(CheckoutDetails("0772 123 456", "Plot 12, Ntinda"))
+        val first = CartViewModel(cart, PlaceOrderUseCase(cart, orders, waitBeforeRetry = {}), saved)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { first.state.collect {} }
+        first.onPhoneChange("")
+        first.onAddressChange("")
+
+        val restored = CartViewModel(cart, PlaceOrderUseCase(cart, orders, waitBeforeRetry = {}), saved)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { restored.state.collect {} }
+
+        assertEquals("", restored.state.value.form.phone)
+        assertEquals("", restored.state.value.form.address)
+    }
+
+    @Test
     fun `editing only the address keeps the suggested number through a restart`() = runTest {
         val saved = SavedStateHandle()
         cart.rememberDetails(CheckoutDetails("0772 123 456", "Plot 12, Ntinda"))

@@ -125,6 +125,13 @@ private fun OrderDetails(order: Order, state: OrderUiState, onBackToMenu: () -> 
             }
         }
         Button(onClick = onOrderAgain, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.order_again)) }
+        if (state.reorderFailed) {
+            Text(
+                stringResource(R.string.order_again_failed),
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
     } else {
         val reached = OrderFlow.steps.indexOf(order.status)
         OrderFlow.steps.forEachIndexed { index, step -> StepRow(step, done = index <= reached) }

@@ -98,6 +98,47 @@ class RemoteOrderRepositoryTest {
     }
 
     @Test
+    fun `a status the phone couldn't save still reaches the menu banner`() = runTest {
+        val placed = repository().place(request)
+        dao.failOrderWrites = true
+        val orders = repository(listOf(Tracking.Update(placed.order.copy(status = OrderStatus.PREPARING, version = 2))))
+
+        orders.track("order-1", "token-1").toList()
+
+        assertEquals(OrderStatus.PREPARING, orders.activeOrder.first()?.status, "not the older status still on disk")
+    }
+
+    @Test
+    fun `an older reply that saves never discards a newer status the phone is holding`() = runTest {
+        dao.failOrderWrites = true
+        val placed = assertIs<PlaceResult.Placed>(backend.place(request)).order
+        val orders = repository(listOf(Tracking.Update(placed.copy(status = OrderStatus.DELIVERED, version = 4))))
+        orders.track("order-1", "token-1").toList()
+        backend.advance("order-1", OrderStatus.PAID)
+
+        dao.failOrderWrites = false
+        orders.cancel("order-1", "token-1") // refused because it's paid, and answered with the older paid copy
+
+        assertEquals(OrderStatus.DELIVERED, dao.order("order-1")?.status)
+        assertNull(orders.activeOrder.first(), "a delivered order isn't offered as in progress")
+    }
+
+    @Test
+    fun `a newer order the phone couldn't save is offered ahead of an older saved one`() = runTest {
+        var now = 0L
+        var placed = 0
+        val backend = InMemoryFoodBackend(clock = { now }, newId = { "order-${++placed}" }, newToken = { "token-1" })
+        val orders = RemoteOrderRepository(backend.asRemote(), dao, tracker = { _, _ -> flowOf() })
+        orders.place(request)
+
+        now = 60_000
+        dao.failOrderWrites = true
+        orders.place(request.copy(idempotencyKey = "k2"))
+
+        assertEquals("order-2", orders.activeOrder.first()?.id)
+    }
+
+    @Test
     fun `an order the server no longer has stops being offered, but its record stays on the phone`() = runTest {
         repository().place(request)
         val orders = repository(listOf(Tracking.Connection(ConnectionState.Refused)))
