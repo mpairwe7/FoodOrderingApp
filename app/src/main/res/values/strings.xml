@@ -31,6 +31,14 @@
     <string name="error_phone">Enter an MTN or Airtel Uganda number, for example 0772 123 456.</string>
     <string name="error_address">Enter a delivery address or landmark of %1$d to %2$d characters.</string>
     <string name="error_unreachable">Couldn\'t reach the restaurant. Check your connection and tap Pay again; you won\'t be charged twice.</string>
+    <string name="error_busy">Too many requests came from your network. Wait a minute and tap Pay again; you won\'t be charged twice.</string>
+    <string name="refused_sold_out">%1$s is sold out. Remove it to continue.</string>
+    <string name="refused_not_on_menu">A dish in your cart is no longer on the menu. Remove it to continue.</string>
+    <string name="refused_duplicate_item">A dish appears twice in your order. Remove one and tap Pay again.</string>
+    <string name="refused_bad_quantity">Order 1 to %1$d of each dish.</string>
+    <string name="refused_price_changed">Some prices have changed. Check the new total, then tap Pay again.</string>
+    <string name="refused_too_many_prompts">Too many payment requests were sent to this number. Try again in a few minutes.</string>
+    <string name="refused_key_reused">This checkout was already used for a different order. Tap Pay again to start a new one.</string>
     <string name="order_in_progress">Your order</string>
     <string name="track_order">Track</string>
     <string name="cancel_payment_request">Cancel payment request</string>

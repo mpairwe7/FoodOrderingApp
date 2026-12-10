@@ -3,6 +3,7 @@ package me.mpairwelauben.food.ui.cart
 import androidx.lifecycle.SavedStateHandle
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
@@ -25,10 +26,13 @@ import me.mpairwelauben.food.domain.PlaceOrderUseCase
 import me.mpairwelauben.food.shared.InMemoryFoodBackend
 import me.mpairwelauben.food.shared.MobileMoneyNetwork
 import me.mpairwelauben.food.shared.Order
+import me.mpairwelauben.food.shared.OrderLine
+import me.mpairwelauben.food.shared.OrderProblem
 import me.mpairwelauben.food.shared.PlacedOrder
 import me.mpairwelauben.food.shared.PlaceOrderRequest
 import me.mpairwelauben.food.shared.SampleMenu
 import me.mpairwelauben.food.shared.Tracking
+import me.mpairwelauben.food.shared.Ugx
 import me.mpairwelauben.food.shared.asRemote
 import org.junit.After
 import org.junit.Before
@@ -144,6 +148,20 @@ class CartViewModelTest {
         assertEquals("token-1", viewModel.state.value.form.placedOrder?.accessToken)
 
         viewModel.onOrderOpened()
+        assertNull(viewModel.state.value.form.placedOrder)
+    }
+
+    @Test
+    fun `a changed price is refused before any prompt, and the cart shows the server's total`() = runWithViewModel { viewModel ->
+        cart.addAgain(listOf(OrderLine("rolex", "Rolex", 1, Ugx(3_500))))
+        viewModel.onPhoneChange("0772123456")
+        viewModel.onAddressChange("Plot 12, Ntinda")
+        assertEquals(Ugx(6_500), viewModel.state.value.quote.total)
+
+        viewModel.pay()
+
+        assertEquals(OrderProblem.Code.PRICE_CHANGED, assertIs<CheckoutError.Refused>(viewModel.state.value.form.error).problem.code)
+        assertEquals(Ugx(7_000), viewModel.state.value.quote.total)
         assertNull(viewModel.state.value.form.placedOrder)
     }
 

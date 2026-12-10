@@ -17,14 +17,16 @@ import me.mpairwelauben.food.domain.PlaceOrderUseCase
 import me.mpairwelauben.food.shared.Cart
 import me.mpairwelauben.food.shared.MobileMoneyNetwork
 import me.mpairwelauben.food.shared.MobileMoneyNumber
+import me.mpairwelauben.food.shared.OrderProblem
 import me.mpairwelauben.food.shared.PlacedOrder
 import me.mpairwelauben.food.shared.PriceQuote
 import me.mpairwelauben.food.shared.Pricing
 
 sealed interface CheckoutError {
     data class Invalid(val problem: CheckoutProblem) : CheckoutError
-    data class Refused(val message: String) : CheckoutError
+    data class Refused(val problem: OrderProblem) : CheckoutError
     data object Unreachable : CheckoutError
+    data object Busy : CheckoutError
 }
 
 data class CheckoutForm(
@@ -98,8 +100,9 @@ class CartViewModel(
                 when (result) {
                     is CheckoutResult.Placed -> it.copy(paying = false, placedOrder = result.placed)
                     is CheckoutResult.Invalid -> it.copy(paying = false, error = CheckoutError.Invalid(result.problem))
-                    is CheckoutResult.Refused -> it.copy(paying = false, error = CheckoutError.Refused(result.message))
+                    is CheckoutResult.Refused -> it.copy(paying = false, error = CheckoutError.Refused(result.problem))
                     CheckoutResult.Unreachable -> it.copy(paying = false, error = CheckoutError.Unreachable)
+                    CheckoutResult.Busy -> it.copy(paying = false, error = CheckoutError.Busy)
                 }
             }
         }

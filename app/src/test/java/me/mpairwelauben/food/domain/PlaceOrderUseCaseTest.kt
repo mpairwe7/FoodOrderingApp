@@ -11,12 +11,17 @@ import kotlinx.coroutines.test.runTest
 import me.mpairwelauben.food.data.FakeFoodDao
 import me.mpairwelauben.food.data.RemoteOrderRepository
 import me.mpairwelauben.food.data.RoomCartRepository
+import me.mpairwelauben.food.shared.ApiException
 import me.mpairwelauben.food.shared.InMemoryFoodBackend
 import me.mpairwelauben.food.shared.Order
+import me.mpairwelauben.food.shared.OrderLine
+import me.mpairwelauben.food.shared.OrderProblem
+import me.mpairwelauben.food.shared.OrderRejected
 import me.mpairwelauben.food.shared.PlaceOrderRequest
 import me.mpairwelauben.food.shared.PlacedOrder
 import me.mpairwelauben.food.shared.SampleMenu
 import me.mpairwelauben.food.shared.Tracking
+import me.mpairwelauben.food.shared.Ugx
 import me.mpairwelauben.food.shared.asRemote
 import org.junit.Test
 
@@ -29,8 +34,8 @@ class PlaceOrderUseCaseTest {
     private val tea = SampleMenu.items.first { it.id == "tea" }
     private val address = "Plot 12, Ntinda, opposite Shell"
 
-    /** Talks to the backend, but can fail before sending or lose the reply after the server acted. */
-    private inner class FlakyNetwork(var failBeforeSending: Int = 0, var loseReplies: Int = 0) : OrderRepository {
+    /** Talks to the backend, but can fail before sending, be rate-limited, or lose the reply after the server acted. */
+    private inner class FlakyNetwork(var failBeforeSending: Int = 0, var loseReplies: Int = 0, var rateLimited: Int = 0) : OrderRepository {
         private val remote = backend.asRemote()
         var calls = 0
 
@@ -39,6 +44,7 @@ class PlaceOrderUseCaseTest {
         override suspend fun place(request: PlaceOrderRequest): PlacedOrder {
             calls++
             if (failBeforeSending > 0) { failBeforeSending--; throw IOException("no network") }
+            if (rateLimited > 0) { rateLimited--; throw ApiException(429) }
             val order = remote.placeOrder(request)
             if (loseReplies > 0) { loseReplies--; throw IOException("connection reset") }
             return order
@@ -85,6 +91,47 @@ class PlaceOrderUseCaseTest {
         assertEquals(key, cart.checkoutKey())
         assertEquals(1, cart.current().itemCount)
         assertEquals(0, ordersCreated)
+    }
+
+    @Test
+    fun `a price that changed since the cart was filled is refused, the cart takes the new price, and paying again orders once`() = runTest {
+        cart.addAgain(listOf(OrderLine(rolex.id, rolex.name, 2, Ugx(3_500))))
+        val network = FlakyNetwork()
+
+        val refused = assertIs<CheckoutResult.Refused>(placeOrder(network)("0772123456", address))
+        assertEquals(OrderProblem.Code.PRICE_CHANGED, refused.problem.code)
+        assertEquals(0, ordersCreated, "no payment request for an amount the customer didn't see")
+        assertEquals(Ugx(8_000), cart.current().subtotal)
+
+        val placed = assertIs<CheckoutResult.Placed>(placeOrder(network)("0772123456", address))
+        assertEquals(Ugx(11_000), placed.placed.order.total)
+        assertEquals(1, ordersCreated)
+    }
+
+    @Test
+    fun `a rate-limited checkout stops at once and keeps its key, so paying later returns the order the server already made`() = runTest {
+        cart.add(rolex)
+        assertEquals(CheckoutResult.Unreachable, placeOrder(FlakyNetwork(loseReplies = 1), maxAttempts = 1)("0772123456", address))
+        val key = cart.checkoutKey()
+        val limited = FlakyNetwork(rateLimited = 1)
+
+        assertEquals(CheckoutResult.Busy, placeOrder(limited)("0772123456", address))
+
+        assertEquals(1, limited.calls, "a server that asked for less traffic isn't retried")
+        assertEquals(key, cart.checkoutKey())
+        assertEquals("order-1", assertIs<CheckoutResult.Placed>(placeOrder(FlakyNetwork())("0772123456", address)).placed.order.id)
+        assertEquals(1, ordersCreated)
+    }
+
+    @Test
+    fun `a number the server refuses is shown on the number field, like one the phone refuses`() = runTest {
+        cart.add(rolex)
+        val stricter = object : OrderRepository by FlakyNetwork() {
+            override suspend fun place(request: PlaceOrderRequest): PlacedOrder =
+                throw OrderRejected(OrderProblem(OrderProblem.Reason.INVALID_ORDER, "This number can't pay", OrderProblem.Code.PHONE))
+        }
+
+        assertEquals(CheckoutResult.Invalid(CheckoutProblem.PHONE), placeOrder(stricter)("0772123456", address))
     }
 
     @Test
