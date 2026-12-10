@@ -22,8 +22,6 @@ import io.ktor.websocket.Frame
 import io.ktor.websocket.close
 import java.util.UUID
 import kotlinx.coroutines.channels.consumeEach
-import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import me.mpairwelauben.food.shared.CancelResult
@@ -103,23 +101,18 @@ fun Application.module(
         webSocket("/orders/{id}/events") {
             val id = call.parameters["id"].orEmpty()
             val token = call.bearerToken()
-            if (backend.order(id, token) == null) {
+            val states = backend.watch(id, token)
+            if (states == null) {
                 close(CloseReason(CloseReason.Codes.CANNOT_ACCEPT, "Unknown order"))
                 return@webSocket
             }
             val forwarding = launch {
-                // Subscribe first, then send the current state, so no update can slip in between. Updates queued
-                // while the current state was read may be older than it, so only newer versions are sent.
-                var lastSent = -1
-                backend.updates
-                    .onSubscription { backend.order(id, token)?.let { emit(it) } }
-                    .filter { it.id == id }
-                    .collect { order ->
-                        if (order.version <= lastSent) return@collect
-                        lastSent = order.version
-                        send(Frame.Text(FoodJson.encodeToString(Order.serializer(), order)))
-                        if (order.status.isFinal) close(CloseReason(CloseReason.Codes.NORMAL, "Order finished"))
-                    }
+                // Starts with the current state, then sends each newer one. A slow socket skips straight to
+                // the latest state instead of falling behind, and the final state is never dropped.
+                states.collect { order ->
+                    send(Frame.Text(FoodJson.encodeToString(Order.serializer(), order)))
+                    if (order.status.isFinal) close(CloseReason(CloseReason.Codes.NORMAL, "Order finished"))
+                }
             }
             incoming.consumeEach { }
             forwarding.cancel()

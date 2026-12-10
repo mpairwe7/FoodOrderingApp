@@ -1,10 +1,8 @@
 package me.mpairwelauben.food.shared
 
-import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -42,10 +40,7 @@ class InMemoryFoodBackend(
     private val orders = mutableMapOf<String, Order>()
     private val tokens = mutableMapOf<String, String>() // order id -> access token
     private val checkouts = mutableMapOf<String, Pair<String, String>>() // key -> (request fingerprint, order id)
-    private val changes = MutableSharedFlow<Order>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
-
-    val updates: SharedFlow<Order> = changes.asSharedFlow()
-    val subscribers: StateFlow<Int> = changes.subscriptionCount
+    private val live = mutableMapOf<String, MutableStateFlow<Order>>() // order id -> its latest state
 
     fun menu() = MenuResponse(menu, SampleMenu.UPDATED_AT)
 
@@ -53,6 +48,17 @@ class InMemoryFoodBackend(
     suspend fun order(id: String, accessToken: String?): Order? = mutex.withLock {
         if (accessToken == null || tokens[id] != accessToken) return@withLock null
         current(id)
+    }
+
+    /**
+     * The order's latest state, for the holder of its access token, starting with the current one. Each order
+     * keeps only its newest state, so a burst of changes to other orders can never push this order's final
+     * state out of a shared buffer.
+     */
+    suspend fun watch(id: String, accessToken: String?): StateFlow<Order>? = mutex.withLock {
+        if (accessToken == null || tokens[id] != accessToken) return@withLock null
+        current(id)
+        live.getValue(id).asStateFlow()
     }
 
     /** Expires every payment request older than the window. Returns the orders it expired. */
@@ -105,7 +111,7 @@ class InMemoryFoodBackend(
         orders[order.id] = order
         tokens[order.id] = token
         checkouts[request.idempotencyKey] = fingerprint to order.id
-        changes.tryEmit(order)
+        live[order.id] = MutableStateFlow(order)
         PlaceResult.Placed(order, token, created = true)
     }
 
@@ -128,7 +134,7 @@ class InMemoryFoodBackend(
     private fun store(order: Order, to: OrderStatus): Order =
         order.copy(status = to, updatedAt = clock(), version = order.version + 1).also {
             orders[it.id] = it
-            changes.tryEmit(it)
+            live.getValue(it.id).value = it
         }
 
     private fun invalid(message: String) = rejected(OrderProblem.Reason.INVALID_ORDER, message)

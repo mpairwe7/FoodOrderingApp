@@ -33,7 +33,7 @@ If the cart changed since that attempt, the server refuses the old key (`409`). 
 
 **The order status is a state machine.** `OrderFlow` lists which status may follow which (awaiting payment, paid, preparing, out for delivery, delivered, or payment failed or cancelled). Illegal jumps, such as delivered before paid, are refused on the server.
 
-**Tracking is live and misses nothing.** The order screen opens a WebSocket for that one order. The server sends the current status on every connect, then each change, so a reconnect after a network drop catches up without polling. Each order carries a version, and the server never sends a version older than one it already sent, so the screen can't jump back from delivered to paid. The socket closes when the order is finished, and 5 seconds after the screen goes away.
+**Tracking is live and misses nothing.** The order screen opens a WebSocket for that one order. The server sends the current status on every connect, then each newer one, so a reconnect after a network drop catches up without polling. The server keeps only each order's latest state, so a slow connection skips straight to the newest status instead of falling behind, and a burst of changes to other orders can't push this one's final status out. Each order carries a version that only goes up. The screen and the copy saved on the phone accept only a newer version, so a late reply can't take an order back from delivered to paid. The socket closes when the order is finished, and 5 seconds after the screen goes away.
 
 **The menu works offline.** The saved menu shows at once, a download replaces it in a single transaction, and the top bar says when the saved copy is from.
 

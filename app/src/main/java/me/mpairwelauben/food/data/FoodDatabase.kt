@@ -61,6 +61,8 @@ data class OrderEntity(
     val status: OrderStatus,
     val total: Long,
     val placedAt: Long,
+    /** The server's version of [status]. Replies can arrive out of order, so an older one never overwrites a newer one. */
+    val version: Int,
 )
 
 fun MenuItemEntity.toItem() = MenuItem(id, name, description, Ugx(price), category, available)
@@ -108,8 +110,8 @@ abstract class FoodDao {
     @Upsert
     abstract suspend fun upsertOrder(order: OrderEntity)
 
-    @Query("UPDATE orders SET status = :status WHERE id = :id")
-    abstract suspend fun updateOrderStatus(id: String, status: OrderStatus)
+    @Query("UPDATE orders SET status = :status, version = :version WHERE id = :id AND version < :version")
+    abstract suspend fun updateOrderStatus(id: String, status: OrderStatus, version: Int)
 
     /** Swaps in a freshly downloaded menu in one step, so the screen never shows a half-written list. */
     @Transaction
@@ -143,7 +145,8 @@ val MIGRATION_1_2 = object : Migration(1, 2) {
         db.execSQL("ALTER TABLE `checkout` ADD COLUMN `address` TEXT NOT NULL DEFAULT ''")
         db.execSQL(
             "CREATE TABLE IF NOT EXISTS `orders` (`id` TEXT NOT NULL, `accessToken` TEXT NOT NULL, " +
-                "`status` TEXT NOT NULL, `total` INTEGER NOT NULL, `placedAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+                "`status` TEXT NOT NULL, `total` INTEGER NOT NULL, `placedAt` INTEGER NOT NULL, `version` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`id`))",
         )
     }
 }

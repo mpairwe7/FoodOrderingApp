@@ -49,7 +49,7 @@ class PlaceOrderUseCase(
                 val placed = orders.place(PlaceOrderRequest(cart.checkoutKey(), lines, payer.e164, address.value))
                 cart.clear()
                 cart.newCheckoutKey()
-                cart.rememberDetails(CheckoutDetails(rawPhone.trim(), address.value))
+                rememberDetails(CheckoutDetails(rawPhone.trim(), address.value))
                 return CheckoutResult.Placed(placed)
             } catch (e: OrderRejected) {
                 cart.newCheckoutKey()
@@ -65,6 +65,19 @@ class PlaceOrderUseCase(
                 if (++failedAttempts >= maxAttempts) return CheckoutResult.Unreachable
                 waitBeforeRetry(failedAttempts)
             }
+        }
+    }
+
+    /**
+     * Saved details only prefill the next checkout. The order already exists and the key has moved on, so a
+     * failure here must not reach the retry loop above, which would place a second order with the new key.
+     */
+    private suspend fun rememberDetails(details: CheckoutDetails) {
+        try {
+            cart.rememberDetails(details)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (ignored: Exception) {
         }
     }
 }

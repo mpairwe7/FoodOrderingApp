@@ -44,4 +44,29 @@ class RemoteOrderRepositoryTest {
         assertEquals(OrderStatus.CANCELLED, cancelled.status)
         assertNull(repository().activeOrder.first())
     }
+
+    @Test
+    fun `a late cancel reply never overwrites a newer status`() = runTest {
+        val placed = repository().place(request)
+        backend.advance("order-1", OrderStatus.PAID)
+        // Tracking saved the delivered order before the reply to an earlier cancel (paid, so refused) arrived.
+        val delivered = placed.order.copy(status = OrderStatus.DELIVERED, version = 4)
+        repository(listOf(Tracking.Update(delivered))).track("order-1", "token-1").toList()
+
+        assertEquals(OrderStatus.PAID, repository().cancel("order-1", "token-1").status)
+
+        assertNull(repository().activeOrder.first(), "the order stays delivered instead of showing as in progress again")
+    }
+
+    @Test
+    fun `live tracking carries on when saving a status fails`() = runTest {
+        val placed = repository().place(request)
+        dao.failStatusWrites = true
+        val paid = placed.order.copy(status = OrderStatus.PAID, version = 1)
+        val delivered = placed.order.copy(status = OrderStatus.DELIVERED, version = 4)
+
+        val received = repository(listOf(Tracking.Update(paid), Tracking.Update(delivered))).track("order-1", "token-1").toList()
+
+        assertEquals(listOf(paid, delivered), received.map { (it as Tracking.Update).order })
+    }
 }

@@ -1,5 +1,6 @@
 package me.mpairwelauben.food.data
 
+import java.io.IOException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
@@ -7,6 +8,9 @@ import me.mpairwelauben.food.shared.OrderStatus
 
 /** In-memory stand-in for Room. It inherits the real replaceMenu, updateCart and updateCheckout logic. */
 class FakeFoodDao : FoodDao() {
+    /** Makes order-status writes fail, as a full disk would. */
+    var failStatusWrites = false
+
     private val menu = MutableStateFlow<List<MenuItemEntity>>(emptyList())
     private val fetchedAt = MutableStateFlow<Long?>(null)
     private val cart = MutableStateFlow<List<CartLineEntity>>(emptyList())
@@ -29,7 +33,8 @@ class FakeFoodDao : FoodDao() {
 
     override fun observeOrders(): Flow<List<OrderEntity>> = orders.map { all -> all.values.sortedByDescending { it.placedAt } }
     override suspend fun upsertOrder(order: OrderEntity) { orders.value += order.id to order }
-    override suspend fun updateOrderStatus(id: String, status: OrderStatus) {
-        orders.value[id]?.let { orders.value += id to it.copy(status = status) }
+    override suspend fun updateOrderStatus(id: String, status: OrderStatus, version: Int) {
+        if (failStatusWrites) throw IOException("disk full")
+        orders.value[id]?.takeIf { it.version < version }?.let { orders.value += id to it.copy(status = status, version = version) }
     }
 }

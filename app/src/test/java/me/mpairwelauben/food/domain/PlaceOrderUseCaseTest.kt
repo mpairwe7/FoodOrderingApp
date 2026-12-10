@@ -108,4 +108,21 @@ class PlaceOrderUseCaseTest {
         assertEquals(listOf("rolex", "tea"), result.placed.order.lines.map { it.itemId })
         assertEquals(2, ordersCreated)
     }
+
+    @Test
+    fun `failing to save the details still returns the order and never places a second one`() = runTest {
+        cart.add(rolex)
+        val forgetful = object : CartRepository by cart {
+            override suspend fun rememberDetails(details: CheckoutDetails) {
+                throw IOException("disk full")
+            }
+        }
+        val network = FlakyNetwork()
+
+        val result = PlaceOrderUseCase(forgetful, network, waitBeforeRetry = {})("0772 123 456", address)
+
+        assertIs<CheckoutResult.Placed>(result)
+        assertEquals(1, network.calls)
+        assertEquals(1, ordersCreated)
+    }
 }

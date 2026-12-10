@@ -118,4 +118,17 @@ class InMemoryFoodBackendTest {
         assertEquals(OrderStatus.PAID, assertIs<CancelResult.TooLate>(backend.cancel(paid.order.id, paid.accessToken)).order.status)
         assertEquals(CancelResult.NotFound, backend.cancel(unpaid.order.id, "guessed"))
     }
+
+    @Test
+    fun aWatcherSeesItsOrderExpireEvenInALargeSweep() = runTest {
+        val first = placed(request(key = "k0"))
+        val watched = backend.watch(first.order.id, first.accessToken)!!
+        assertNull(backend.watch(first.order.id, "guessed"))
+        repeat(70) { placed(request(key = "k${it + 1}")) }
+
+        now += window
+        assertEquals(71, backend.expireStalePayments().size, "more changes at once than the old 64-entry buffer held")
+
+        assertEquals(OrderStatus.PAYMENT_EXPIRED, watched.value.status)
+    }
 }

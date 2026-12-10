@@ -76,14 +76,30 @@ class RemoteOrderRepository(
 
     override suspend fun place(request: PlaceOrderRequest): PlacedOrder = remote.placeOrder(request).also { placed ->
         dao.upsertOrder(
-            OrderEntity(placed.order.id, placed.accessToken, placed.order.status, placed.order.total.shillings, placed.order.updatedAt),
+            OrderEntity(
+                placed.order.id, placed.accessToken, placed.order.status, placed.order.total.shillings,
+                placed.order.updatedAt, placed.order.version,
+            ),
         )
     }
 
     override fun track(orderId: String, accessToken: String): Flow<Tracking> = tracker(orderId, accessToken).onEach {
-        if (it is Tracking.Update) dao.updateOrderStatus(it.order.id, it.order.status)
+        if (it is Tracking.Update) saveStatus(it.order)
     }
 
     override suspend fun cancel(orderId: String, accessToken: String): Order =
-        remote.cancelOrder(orderId, accessToken).also { dao.updateOrderStatus(it.id, it.status) }
+        remote.cancelOrder(orderId, accessToken).also { saveStatus(it) }
+
+    /**
+     * The saved copy only feeds the "Track" banner. If writing it fails, live tracking carries on: the next
+     * update writes it again, and reopening an order whose final update was lost rewrites it from the server.
+     */
+    private suspend fun saveStatus(order: Order) {
+        try {
+            dao.updateOrderStatus(order.id, order.status, order.version)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (ignored: Exception) {
+        }
+    }
 }
