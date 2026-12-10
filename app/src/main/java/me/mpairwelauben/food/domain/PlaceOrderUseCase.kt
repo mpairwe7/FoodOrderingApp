@@ -1,6 +1,5 @@
 package me.mpairwelauben.food.domain
 
-import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import me.mpairwelauben.food.shared.ApiException
@@ -67,7 +66,7 @@ class PlaceOrderUseCase(
                 throw e
             } catch (e: Exception) {
                 // The server asked for fewer requests, so no retry. The key stays, since an earlier attempt may have been accepted.
-                if (e is ApiException && e.status == HttpStatusCode.TooManyRequests.value) return CheckoutResult.Busy
+                if (e is ApiException && e.status == TOO_MANY_REQUESTS) return CheckoutResult.Busy
                 if (++failedAttempts >= maxAttempts) return CheckoutResult.Unreachable
                 waitBeforeRetry(failedAttempts)
                 continue
@@ -102,3 +101,6 @@ class PlaceOrderUseCase(
         }
     }
 }
+
+/** HTTP 429, written out so this layer doesn't depend on the HTTP library. */
+private const val TOO_MANY_REQUESTS = 429
