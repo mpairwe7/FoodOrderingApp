@@ -47,6 +47,7 @@
     <string name="phone_hint">MTN MoMo or Airtel Money</string>
     <string name="pay_amount">Pay %1$s</string>
     <string name="payment_prompt_note">You\'ll get a prompt on your phone to approve the payment with your PIN.</string>
+    <string name="data_use_note">We use your number only to send this payment request, and your address only to deliver. The restaurant keeps both with your order. This phone remembers them for next time.</string>
     <string name="order_status">Order status</string>
     <string name="status_awaiting_payment">Approve the payment on your phone</string>
     <string name="status_paid">Payment received</string>

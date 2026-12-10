@@ -235,6 +235,12 @@ private fun CheckoutForm(state: CartUiState, onPhoneChange: (String) -> Unit, on
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(top = 8.dp),
         )
+        Text(
+            stringResource(R.string.data_use_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 8.dp),
+        )
     }
 }
 

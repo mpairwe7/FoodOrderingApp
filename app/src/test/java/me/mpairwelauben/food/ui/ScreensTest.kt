@@ -312,6 +312,15 @@ class ScreensTest {
     }
 
     @Test
+    fun `the note on what the number and address are used for is readable at the largest font size`() {
+        showCart(CheckoutForm(phone = "0772 123 456", address = "Plot 12, Ntinda"), fontScale = LARGEST_FONT)
+        val note = hasText("We use your number only to send this payment request", substring = true)
+
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(note)
+        compose.onNode(note).assertFullyVisible()
+    }
+
+    @Test
     fun `a wrong number is explained under its own field`() {
         showCart(CheckoutForm(phone = "0412 123 456", error = CheckoutError.Invalid(CheckoutProblem.PHONE)))
 
