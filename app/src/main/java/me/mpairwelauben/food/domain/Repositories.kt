@@ -39,6 +39,9 @@ interface CartRepository {
     /** Puts the lines of an earlier order back in the cart, on top of whatever is in it. */
     suspend fun addAgain(lines: List<OrderLine>)
 
+    /** Gives the cart's dishes the server's prices and names. */
+    suspend fun reprice(lines: List<OrderLine>)
+
     /** The idempotency key for the checkout in progress. It survives app restarts until [newCheckoutKey]. */
     suspend fun checkoutKey(): String
     suspend fun newCheckoutKey()

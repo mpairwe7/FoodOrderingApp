@@ -61,6 +61,8 @@ class RoomCartRepository(
         lines.fold(cart) { sum, line -> sum.addLine(CartLine(line.itemId, line.name, line.unitPrice, line.quantity)) }
     }
 
+    override suspend fun reprice(lines: List<OrderLine>) = dao.updateCart { it.reprice(lines) }
+
     override suspend fun checkoutKey(): String =
         dao.checkout()?.key ?: newKey().also { key -> dao.updateCheckout(newKey) { it.copy(key = key) } }
 

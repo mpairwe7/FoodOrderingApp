@@ -42,6 +42,7 @@ import me.mpairwelauben.food.shared.Cart
 import me.mpairwelauben.food.shared.ConnectionState
 import me.mpairwelauben.food.shared.Order
 import me.mpairwelauben.food.shared.OrderLine
+import me.mpairwelauben.food.shared.OrderProblem
 import me.mpairwelauben.food.shared.OrderStatus
 import me.mpairwelauben.food.shared.Pricing
 import me.mpairwelauben.food.shared.SampleMenu
@@ -285,6 +286,38 @@ class ScreensTest {
 
         state.value = OrderUiState(order.copy(status = OrderStatus.PAYMENT_EXPIRED, version = 1), ConnectionState.Live)
         compose.onNodeWithText("Put these items back in the cart").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a sold-out dish is named in the app's own words`() {
+        val soldOut = OrderProblem(OrderProblem.Reason.INVALID_ORDER, "Rolex is sold out", OrderProblem.Code.SOLD_OUT, itemName = "Rolex")
+        showCart(CheckoutForm(error = CheckoutError.Refused(soldOut)))
+
+        compose.onNodeWithText("Rolex is sold out. Remove it to continue.").assertExists()
+    }
+
+    @Test
+    fun `changed prices ask the customer to check the new total and pay again`() {
+        val changed = OrderProblem(OrderProblem.Reason.INVALID_ORDER, "Prices have changed", OrderProblem.Code.PRICE_CHANGED)
+        showCart(CheckoutForm(error = CheckoutError.Refused(changed)))
+
+        compose.onNodeWithText("Some prices have changed. Check the new total, then tap Pay again.").assertExists()
+    }
+
+    @Test
+    fun `a refusal this version has no words for shows the restaurant's own message`() {
+        showCart(CheckoutForm(error = CheckoutError.Refused(OrderProblem(OrderProblem.Reason.INVALID_ORDER, "The kitchen is closed"))))
+
+        compose.onNodeWithText("The kitchen is closed").assertExists()
+    }
+
+    @Test
+    fun `the note on what the number and address are used for is readable at the largest font size`() {
+        showCart(CheckoutForm(phone = "0772 123 456", address = "Plot 12, Ntinda"), fontScale = LARGEST_FONT)
+        val note = hasText("We use your number only to send this payment request", substring = true)
+
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(note)
+        compose.onNode(note).assertFullyVisible()
     }
 
     @Test

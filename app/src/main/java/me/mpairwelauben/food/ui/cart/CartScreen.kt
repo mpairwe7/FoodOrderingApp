@@ -55,6 +55,7 @@ import me.mpairwelauben.food.domain.CheckoutProblem
 import me.mpairwelauben.food.shared.Cart
 import me.mpairwelauben.food.shared.CartLine
 import me.mpairwelauben.food.shared.DeliveryAddress
+import me.mpairwelauben.food.shared.OrderProblem
 import me.mpairwelauben.food.shared.Ugx
 import me.mpairwelauben.food.ui.ViewModels
 import me.mpairwelauben.food.ui.readingWidth
@@ -234,6 +235,12 @@ private fun CheckoutForm(state: CartUiState, onPhoneChange: (String) -> Unit, on
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(top = 8.dp),
         )
+        Text(
+            stringResource(R.string.data_use_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 8.dp),
+        )
     }
 }
 
@@ -250,6 +257,23 @@ private fun CheckoutError.text(): String = when (this) {
         CheckoutProblem.ADDRESS -> stringResource(R.string.error_address, DeliveryAddress.MIN_LENGTH, DeliveryAddress.MAX_LENGTH)
         CheckoutProblem.EMPTY_CART -> stringResource(R.string.cart_empty)
     }
-    is CheckoutError.Refused -> message
+    is CheckoutError.Refused -> problem.text()
     CheckoutError.Unreachable -> stringResource(R.string.error_unreachable)
+    CheckoutError.Busy -> stringResource(R.string.error_busy)
+}
+
+/** A code added after this version shows the restaurant's own message, which is English. */
+@Composable
+private fun OrderProblem.text(): String = when (code) {
+    OrderProblem.Code.OTHER -> message
+    OrderProblem.Code.PHONE -> stringResource(R.string.error_phone)
+    OrderProblem.Code.ADDRESS -> stringResource(R.string.error_address, DeliveryAddress.MIN_LENGTH, DeliveryAddress.MAX_LENGTH)
+    OrderProblem.Code.EMPTY_CART -> stringResource(R.string.cart_empty)
+    OrderProblem.Code.DUPLICATE_ITEM -> stringResource(R.string.refused_duplicate_item)
+    OrderProblem.Code.NOT_ON_MENU -> stringResource(R.string.refused_not_on_menu)
+    OrderProblem.Code.SOLD_OUT -> itemName?.let { stringResource(R.string.refused_sold_out, it) } ?: message
+    OrderProblem.Code.BAD_QUANTITY -> stringResource(R.string.refused_bad_quantity, Cart.MAX_QUANTITY)
+    OrderProblem.Code.PRICE_CHANGED -> stringResource(R.string.refused_price_changed)
+    OrderProblem.Code.TOO_MANY_PROMPTS -> stringResource(R.string.refused_too_many_prompts)
+    OrderProblem.Code.KEY_REUSED -> stringResource(R.string.refused_key_reused)
 }

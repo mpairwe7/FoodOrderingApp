@@ -27,7 +27,12 @@ flowchart LR
 **Paying can't charge twice.** Each checkout has an idempotency key saved in Room. Every attempt for that checkout sends the same key: automatic retries, and a second tap after the app was killed. If the first request reached the server but the reply was lost, the server recognises the key and returns the order it already made.
 If the cart changed since that attempt, the server refuses the old key (`409`). The app then starts a fresh checkout once, by itself.
 
-**The server sets the price.** The app sends item ids and quantities only. The server prices the order from its own menu and checks stock, quantity limits and the phone number, so a modified client can't change what it pays.
+**The server sets the price, and the customer sees it before paying.** The app sends item ids, quantities and the total it showed. The server prices the order from its own menu and checks stock, quantity limits and the phone number, so a modified client can't change what it pays.
+If a price changed since the menu was saved, the server refuses the order before any payment request and sends its prices. The cart takes them, and the customer checks the new total and taps Pay again. The amount in the prompt is always the one on the Pay button.
+
+**Refusals are in the app's words.** Each refusal carries a code, such as a sold-out dish or too many requests to one number, and the app shows its own text for it, with the dish's name where there is one. A problem with the number or the address appears under that field. A code the app doesn't know yet shows the server's message.
+
+**Checkout says what the details are for.** A note under Pay says the number is used only for the payment request and the address only for delivery, that the restaurant keeps both with the order, and that the phone remembers them for next time.
 
 **Only the customer can read their order.** Placing an order returns a random access token to that client only. Reading the order or tracking it needs `Authorization: Bearer <token>`, and a wrong token looks exactly like an unknown order. An order id that leaks through a URL or a log reveals nothing.
 
@@ -38,6 +43,7 @@ Both ends send a ping every 15 seconds. A connection that died without a goodbye
 If the server no longer knows the order, tracking stops, the screen says so and shows a reference to quote, and the phone stops offering to reopen it.
 
 **A stranger's number gets a limited number of prompts.** The server sends a number at most three payment requests per payment window. Cancelling or paying one doesn't buy another.
+Once you set `TRUSTED_PROXY_HOPS`, the server also accepts at most 30 order requests a minute from one client address and answers the rest with `429`. An IPv6 client counts as its whole /64. The app then asks the customer to wait a minute and keeps the checkout key. Unset, this limit is off, because behind a proxy every customer would share the proxy's address.
 
 **A failed payment isn't a dead end.** The order screen says when the payment request expires. If it is declined, expires or is cancelled, one tap puts the items back in the cart.
 
@@ -79,6 +85,7 @@ The emulator reaches your computer at `10.0.2.2`, the default. For a phone on th
 
 The demo server confirms payments after a few seconds. A number ending in `000` (for example `0772 123 000`) declines, and one ending in `999` never answers, so the request expires after `PAYMENT_WINDOW_SECONDS` (300 by default). That way you can see both failure paths.
 It keeps everything in memory, so restarting it clears orders.
+Set `TRUSTED_PROXY_HOPS` to the number of proxies in front of the server. Use `1` behind a single platform proxy or load balancer, and `0` when clients connect to it directly.
 
 ## Test it
 
@@ -88,7 +95,7 @@ It keeps everything in memory, so restarting it clears orders.
 
 On macOS, `./gradlew :shared:iosSimulatorArm64Test` runs the shared tests on the iOS simulator.
 
-`PlaceOrderUseCaseTest` runs checkout against the real backend logic with a network that can fail before sending or lose the reply. It checks that a lost reply charges once, that an unreachable server keeps the cart and key, and that a changed cart starts a fresh checkout.
+`PlaceOrderUseCaseTest` runs checkout against the real backend logic with a network that can fail before sending or lose the reply. It checks that a lost reply charges once, that an unreachable server keeps the cart and key, and that a changed cart starts a fresh checkout. It also checks that a changed price updates the cart and the next tap orders once, and that a `429` stops at once and keeps the key.
 
 `ScreensTest` renders the menu, cart and order screens with Robolectric, with no emulator. It checks that controls stay on screen and readable at 200% text on a 320dp phone, that the layout uses a tablet's width, and that a screen reader gets names and states. The first run downloads an Android 15 image for Robolectric.
 
