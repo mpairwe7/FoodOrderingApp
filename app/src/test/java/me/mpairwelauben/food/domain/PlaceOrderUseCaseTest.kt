@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import me.mpairwelauben.food.data.FakeFoodDao
+import me.mpairwelauben.food.data.RemoteOrderRepository
 import me.mpairwelauben.food.data.RoomCartRepository
 import me.mpairwelauben.food.shared.InMemoryFoodBackend
 import me.mpairwelauben.food.shared.Order
@@ -123,6 +124,22 @@ class PlaceOrderUseCaseTest {
 
         assertIs<CheckoutResult.Placed>(result)
         assertEquals(1, network.calls)
+        assertEquals(1, ordersCreated)
+    }
+
+    @Test
+    fun `an accepted order is shown once even when the phone can't save anything`() = runTest {
+        cart.add(rolex)
+        val fullDisk = FakeFoodDao().apply { failOrderWrites = true }
+        val orders = RemoteOrderRepository(backend.asRemote(), fullDisk, tracker = { _, _ -> emptyFlow() })
+        val brokenCart = object : CartRepository by cart {
+            override suspend fun clear() = throw IOException("disk full")
+            override suspend fun newCheckoutKey() = throw IOException("disk full")
+        }
+
+        val result = PlaceOrderUseCase(brokenCart, orders, waitBeforeRetry = {})("0772 123 456", address)
+
+        assertEquals("order-1", assertIs<CheckoutResult.Placed>(result).placed.order.id)
         assertEquals(1, ordersCreated)
     }
 }

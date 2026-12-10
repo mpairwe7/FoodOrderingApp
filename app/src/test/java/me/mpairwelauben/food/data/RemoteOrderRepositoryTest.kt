@@ -61,12 +61,22 @@ class RemoteOrderRepositoryTest {
     @Test
     fun `live tracking carries on when saving a status fails`() = runTest {
         val placed = repository().place(request)
-        dao.failStatusWrites = true
+        dao.failOrderWrites = true
         val paid = placed.order.copy(status = OrderStatus.PAID, version = 1)
         val delivered = placed.order.copy(status = OrderStatus.DELIVERED, version = 4)
 
         val received = repository(listOf(Tracking.Update(paid), Tracking.Update(delivered))).track("order-1", "token-1").toList()
 
         assertEquals(listOf(paid, delivered), received.map { (it as Tracking.Update).order })
+    }
+
+    @Test
+    fun `an order the server accepted is still returned when saving it fails`() = runTest {
+        dao.failOrderWrites = true
+
+        val placed = repository().place(request)
+
+        assertEquals("token-1", placed.accessToken, "the customer can still open its tracking screen")
+        assertNull(repository().activeOrder.first())
     }
 }

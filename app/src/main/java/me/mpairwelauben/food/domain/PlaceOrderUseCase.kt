@@ -45,12 +45,8 @@ class PlaceOrderUseCase(
         var failedAttempts = 0
         var retriedWithNewKey = false
         while (true) {
-            try {
-                val placed = orders.place(PlaceOrderRequest(cart.checkoutKey(), lines, payer.e164, address.value))
-                cart.clear()
-                cart.newCheckoutKey()
-                rememberDetails(CheckoutDetails(rawPhone.trim(), address.value))
-                return CheckoutResult.Placed(placed)
+            val placed = try {
+                orders.place(PlaceOrderRequest(cart.checkoutKey(), lines, payer.e164, address.value))
             } catch (e: OrderRejected) {
                 cart.newCheckoutKey()
                 // The key belongs to an earlier attempt with a different cart: start a fresh checkout once.
@@ -64,17 +60,20 @@ class PlaceOrderUseCase(
             } catch (e: Exception) {
                 if (++failedAttempts >= maxAttempts) return CheckoutResult.Unreachable
                 waitBeforeRetry(failedAttempts)
+                continue
             }
+            // The order exists now, so the customer must see it whatever happens to the tidy-up below. A failure
+            // there (a full disk) must not reach the retry above, which could place a second order.
+            afterPlacing { cart.clear() }
+            afterPlacing { cart.newCheckoutKey() }
+            afterPlacing { cart.rememberDetails(CheckoutDetails(rawPhone.trim(), address.value)) }
+            return CheckoutResult.Placed(placed)
         }
     }
 
-    /**
-     * Saved details only prefill the next checkout. The order already exists and the key has moved on, so a
-     * failure here must not reach the retry loop above, which would place a second order with the new key.
-     */
-    private suspend fun rememberDetails(details: CheckoutDetails) {
+    private suspend fun afterPlacing(step: suspend () -> Unit) {
         try {
-            cart.rememberDetails(details)
+            step()
         } catch (e: CancellationException) {
             throw e
         } catch (ignored: Exception) {

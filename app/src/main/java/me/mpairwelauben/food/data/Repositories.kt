@@ -75,12 +75,20 @@ class RemoteOrderRepository(
     }
 
     override suspend fun place(request: PlaceOrderRequest): PlacedOrder = remote.placeOrder(request).also { placed ->
-        dao.upsertOrder(
-            OrderEntity(
-                placed.order.id, placed.accessToken, placed.order.status, placed.order.total.shillings,
-                placed.order.updatedAt, placed.order.version,
-            ),
-        )
+        // The server has accepted the order. If saving it here fails (a full disk), the customer still goes on to
+        // its tracking screen with the token in hand; it just gets no "Track" banner later. Letting the error out
+        // would look like a lost reply to the caller, which would retry and could end up dropping the order.
+        try {
+            dao.upsertOrder(
+                OrderEntity(
+                    placed.order.id, placed.accessToken, placed.order.status, placed.order.total.shillings,
+                    placed.order.updatedAt, placed.order.version,
+                ),
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (ignored: Exception) {
+        }
     }
 
     override fun track(orderId: String, accessToken: String): Flow<Tracking> = tracker(orderId, accessToken).onEach {

@@ -8,8 +8,8 @@ import me.mpairwelauben.food.shared.OrderStatus
 
 /** In-memory stand-in for Room. It inherits the real replaceMenu, updateCart and updateCheckout logic. */
 class FakeFoodDao : FoodDao() {
-    /** Makes order-status writes fail, as a full disk would. */
-    var failStatusWrites = false
+    /** Makes order writes fail, as a full disk would. */
+    var failOrderWrites = false
 
     private val menu = MutableStateFlow<List<MenuItemEntity>>(emptyList())
     private val fetchedAt = MutableStateFlow<Long?>(null)
@@ -32,9 +32,12 @@ class FakeFoodDao : FoodDao() {
     override suspend fun saveCheckout(checkout: CheckoutEntity) { checkoutRow = checkout }
 
     override fun observeOrders(): Flow<List<OrderEntity>> = orders.map { all -> all.values.sortedByDescending { it.placedAt } }
-    override suspend fun upsertOrder(order: OrderEntity) { orders.value += order.id to order }
+    override suspend fun upsertOrder(order: OrderEntity) {
+        if (failOrderWrites) throw IOException("disk full")
+        orders.value += order.id to order
+    }
     override suspend fun updateOrderStatus(id: String, status: OrderStatus, version: Int) {
-        if (failStatusWrites) throw IOException("disk full")
+        if (failOrderWrites) throw IOException("disk full")
         orders.value[id]?.takeIf { it.version < version }?.let { orders.value += id to it.copy(status = status, version = version) }
     }
 }
