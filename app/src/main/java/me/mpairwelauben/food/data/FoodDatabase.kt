@@ -113,6 +113,15 @@ abstract class FoodDao {
     @Query("UPDATE orders SET status = :status, version = :version WHERE id = :id AND version < :version")
     abstract suspend fun updateOrderStatus(id: String, status: OrderStatus, version: Int)
 
+    @Query("SELECT * FROM orders WHERE id = :id")
+    abstract suspend fun order(id: String): OrderEntity?
+
+    /** Saves the server's copy of an order: adds it if no earlier save succeeded, otherwise moves its status forward. */
+    @Transaction
+    open suspend fun saveOrder(order: OrderEntity) {
+        if (order(order.id) == null) upsertOrder(order) else updateOrderStatus(order.id, order.status, order.version)
+    }
+
     /** Swaps in a freshly downloaded menu in one step, so the screen never shows a half-written list. */
     @Transaction
     open suspend fun replaceMenu(items: List<MenuItem>, fetchedAt: Long) {

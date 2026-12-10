@@ -3,9 +3,11 @@ package me.mpairwelauben.food.data
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.update
 import me.mpairwelauben.food.domain.ActiveOrder
 import me.mpairwelauben.food.domain.CartRepository
 import me.mpairwelauben.food.domain.CheckoutDetails
@@ -70,44 +72,40 @@ class RemoteOrderRepository(
     private val tracker: (orderId: String, accessToken: String) -> Flow<Tracking>,
 ) : OrderRepository {
 
-    override val activeOrder: Flow<ActiveOrder?> = dao.observeOrders().map { orders ->
-        orders.firstOrNull { !it.status.isFinal }?.let { ActiveOrder(it.id, it.accessToken, it.status) }
+    /**
+     * Orders the server accepted that the phone couldn't save yet (a full disk). They stay here for as long as the
+     * app runs, so the menu can still reopen them, and the next status update for each one saves it again.
+     */
+    private val unsaved = MutableStateFlow<Map<String, OrderEntity>>(emptyMap())
+
+    override val activeOrder: Flow<ActiveOrder?> = combine(dao.observeOrders(), unsaved) { saved, notYetSaved ->
+        val savedIds = saved.map { it.id }.toSet()
+        (saved + notYetSaved.values.filter { it.id !in savedIds })
+            .firstOrNull { !it.status.isFinal }
+            ?.let { ActiveOrder(it.id, it.accessToken, it.status) }
     }
 
-    override suspend fun place(request: PlaceOrderRequest): PlacedOrder = remote.placeOrder(request).also { placed ->
-        // The server has accepted the order. If saving it here fails (a full disk), the customer still goes on to
-        // its tracking screen with the token in hand; it just gets no "Track" banner later. Letting the error out
-        // would look like a lost reply to the caller, which would retry and could end up dropping the order.
-        try {
-            dao.upsertOrder(
-                OrderEntity(
-                    placed.order.id, placed.accessToken, placed.order.status, placed.order.total.shillings,
-                    placed.order.updatedAt, placed.order.version,
-                ),
-            )
-        } catch (e: CancellationException) {
-            throw e
-        } catch (ignored: Exception) {
-        }
-    }
+    // A failed save must not escape: the caller would take it for a lost reply, retry, and could drop the order.
+    override suspend fun place(request: PlaceOrderRequest): PlacedOrder =
+        remote.placeOrder(request).also { save(it.order, it.accessToken) }
 
     override fun track(orderId: String, accessToken: String): Flow<Tracking> = tracker(orderId, accessToken).onEach {
-        if (it is Tracking.Update) saveStatus(it.order)
+        if (it is Tracking.Update) save(it.order, accessToken)
     }
 
     override suspend fun cancel(orderId: String, accessToken: String): Order =
-        remote.cancelOrder(orderId, accessToken).also { saveStatus(it) }
+        remote.cancelOrder(orderId, accessToken).also { save(it, accessToken) }
 
-    /**
-     * The saved copy only feeds the "Track" banner. If writing it fails, live tracking carries on: the next
-     * update writes it again, and reopening an order whose final update was lost rewrites it from the server.
-     */
-    private suspend fun saveStatus(order: Order) {
+    /** Saves the server's copy. If that fails, live tracking carries on and the order is kept in [unsaved]. */
+    private suspend fun save(order: Order, accessToken: String) {
+        val entity = OrderEntity(order.id, accessToken, order.status, order.total.shillings, order.updatedAt, order.version)
         try {
-            dao.updateOrderStatus(order.id, order.status, order.version)
+            dao.saveOrder(entity)
+            unsaved.update { it - order.id }
         } catch (e: CancellationException) {
             throw e
         } catch (ignored: Exception) {
+            unsaved.update { all -> if ((all[order.id]?.version ?: -1) >= order.version) all else all + (order.id to entity) }
         }
     }
 }

@@ -1,6 +1,7 @@
 package me.mpairwelauben.food.data
 
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
@@ -11,6 +12,7 @@ import me.mpairwelauben.food.shared.ConnectionState
 import me.mpairwelauben.food.shared.InMemoryFoodBackend
 import me.mpairwelauben.food.shared.OrderStatus
 import me.mpairwelauben.food.shared.PlaceOrderRequest
+import me.mpairwelauben.food.shared.PlaceResult
 import me.mpairwelauben.food.shared.RequestedLine
 import me.mpairwelauben.food.shared.Tracking
 import me.mpairwelauben.food.shared.asRemote
@@ -73,10 +75,25 @@ class RemoteOrderRepositoryTest {
     @Test
     fun `an order the server accepted is still returned when saving it fails`() = runTest {
         dao.failOrderWrites = true
+        val orders = repository()
 
-        val placed = repository().place(request)
+        val placed = orders.place(request)
 
         assertEquals("token-1", placed.accessToken, "the customer can still open its tracking screen")
-        assertNull(repository().activeOrder.first())
+        assertEquals(ActiveOrder("order-1", "token-1", OrderStatus.AWAITING_PAYMENT), orders.activeOrder.first(), "and reopen it from the menu")
+    }
+
+    @Test
+    fun `an order whose first save failed is saved by the next update once storage recovers`() = runTest {
+        dao.failOrderWrites = true
+        val placed = assertIs<PlaceResult.Placed>(backend.place(request)).order
+        val paid = placed.copy(status = OrderStatus.PAID, version = 1)
+        val orders = repository(listOf(Tracking.Update(paid)))
+        orders.place(request) // same key, so the same order
+
+        dao.failOrderWrites = false
+        orders.track("order-1", "token-1").toList()
+
+        assertEquals(ActiveOrder("order-1", "token-1", OrderStatus.PAID), repository().activeOrder.first(), "saved on the phone, not just in memory")
     }
 }

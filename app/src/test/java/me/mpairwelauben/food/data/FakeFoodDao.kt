@@ -36,6 +36,7 @@ class FakeFoodDao : FoodDao() {
         if (failOrderWrites) throw IOException("disk full")
         orders.value += order.id to order
     }
+    override suspend fun order(id: String): OrderEntity? = orders.value[id]
     override suspend fun updateOrderStatus(id: String, status: OrderStatus, version: Int) {
         if (failOrderWrites) throw IOException("disk full")
         orders.value[id]?.takeIf { it.version < version }?.let { orders.value += id to it.copy(status = status, version = version) }
