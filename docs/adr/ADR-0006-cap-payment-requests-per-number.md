@@ -25,9 +25,19 @@ Chosen option: "A cap on the requests sent to a number in one payment window".
 The server refuses a new order when `MAX_PROMPTS_PER_NUMBER` (3) orders for that number were placed within the payment window (5 minutes by default). It counts every such order, whatever happened to it since.
 A retry with the same idempotency key is answered before the cap is checked, so it still returns its order.
 
+In front of the cap, the server limits `POST /orders` to 30 requests a minute per client address with Ktor's RateLimit plugin. Over the limit it answers 429 with `Retry-After`. Other routes are not limited.
+
+The client address depends on how requests reach the server, so the operator states it in `TRUSTED_PROXY_HOPS`:
+
+* Unset: the per-address limit is off, and the server says so in one line at startup. Most hosting platforms put a reverse proxy in front of the server, and then every request comes from the proxy's address. A limit on that address would let one client use up every customer's allowance. A wrong edge limit does more harm than none, because the cap on each number already stops a flood of prompts.
+* `0`: clients connect directly, and the key is the address of the connection.
+* `1` or more: that many proxies each append the address they saw to `X-Forwarded-For`. The server uses the entry just before the ones those proxies added (`XForwardedHeaders` with `skipLastProxies(hops - 1)`). Entries before that one were written by the client and can be forged, so they are never used.
+
+An IPv6 address is keyed on its /64 prefix, because one device can use any address in its /64. An IPv4 address is kept whole.
+
 Counting only the requests still waiting was the first design, and review rejected it. Whoever places an order holds its token, so they could place three, cancel three, and repeat without limit.
 One request per number would be stricter, but it breaks the recovery in ADR-0001. When a reply is lost and the customer then changes the cart, the app starts a fresh checkout while the first request is still waiting.
-Rate limiting by IP address was rejected as the only control because mobile carriers put many customers behind one address.
+Rate limiting by IP address was rejected as the only control because mobile carriers put many customers behind one address. It is kept in front of the cap with a high limit, so it stops only a flood.
 
 ### Consequences
 
@@ -35,6 +45,9 @@ Rate limiting by IP address was rejected as the only control because mobile carr
 * Good, because the lost-reply and changed-cart recovery still works.
 * Bad, because a customer who places three orders within five minutes must wait before a fourth.
 * Bad, because a stranger can use up a number's three requests and keep its owner from ordering with it for as long as they keep doing so. The owner sees a clear message, but only proof that the customer owns the number (a one-time code, or Play Integrity) removes this. That is on the roadmap as FOOD-36.
+* Good, because with `TRUSTED_PROXY_HOPS` set, one client can't flood `POST /orders`. Each address's counter is dropped a minute after its last request, so memory grows only with the addresses seen in the last minute.
+* Bad, because customers who share a carrier address share its 30 requests a minute. When a busy address reaches the limit, those customers wait up to a minute.
+* Bad, because the edge limit is off until the operator sets `TRUSTED_PROXY_HOPS`, and a wrong value does harm. Too low, and every customer behind the same proxy shares one limit. Too high, and a client picks its own address by forging the header. A value that isn't a number stops the server at startup.
 
 Without proof of ownership, any limit per number can be used to lock that number out, and no limit lets it be flooded. The lockout was accepted as the lesser harm. It costs the owner the use of one number on this service for a while. A flood can cost them money, because one prompt approved by mistake pays for a stranger's order.
 A limit per IP address in front of the cap would not stop the lockout. The lockout takes only three requests in five minutes, and a limit low enough to stop that would also block ordinary customers who share a carrier address.
@@ -43,3 +56,7 @@ A limit per IP address in front of the cap would not stop the lockout. The locko
 
 `InMemoryFoodBackendTest.aNumberGetsOnlyAFewPaymentRequestsPerWindow` covers the refusal, another number being unaffected, an idempotent retry, cancelled and paid orders still counting, and the cap lifting in the next window.
 A live run against the Netty server returned HTTP 422 for the fourth request on one number.
+
+`ServerTest` covers the edge limit. A direct client gets 429 with `Retry-After`, and the app's client sees HTTP 429. Behind one proxy, two client addresses get separate limits, and a forged first `X-Forwarded-For` entry doesn't give a client a fresh limit. Two addresses in one IPv6 /64 share a limit. With the hops unset, no request is limited. `/menu` is never limited.
+A mutation run confirmed that the forged-entry and IPv6 tests fail when the server trusts the first entry or keys IPv6 on the whole address.
+A live run on Netty sent 31 requests per setting. With the hops unset, none got 429 and the startup line appeared. With one hop, the 31st request from one forwarded address got 429 and `Retry-After: 59`. A forged first entry was still limited and another address was not. `TRUSTED_PROXY_HOPS=one` stopped the server at startup.

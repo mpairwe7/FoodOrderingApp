@@ -1,8 +1,13 @@
 package me.mpairwelauben.food.server
 
+import io.ktor.client.request.header
 import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
+import io.ktor.http.isSuccess
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import kotlin.test.Test
@@ -19,6 +24,7 @@ import kotlinx.coroutines.withTimeout
 import me.mpairwelauben.food.shared.ApiException
 import me.mpairwelauben.food.shared.ConnectionState
 import me.mpairwelauben.food.shared.FoodApi
+import me.mpairwelauben.food.shared.FoodJson
 import me.mpairwelauben.food.shared.InMemoryFoodBackend
 import me.mpairwelauben.food.shared.OrderLine
 import me.mpairwelauben.food.shared.OrderProblem
@@ -36,14 +42,23 @@ class ServerTest {
     private val backend = InMemoryFoodBackend(clock = { 1_000 }, newId = { "order-${++nextId}" }, newToken = { "token-$nextId" })
     private val request = PlaceOrderRequest("checkout-1", listOf(RequestedLine("luwombo", 2)), "0772 123 456", "Plot 12, Ntinda")
 
-    private fun ApplicationTestBuilder.api(ordersPerMinute: Int = 30): FoodApi {
-        application { module(backend, simulateKitchen = false, sweepPayments = false, ordersPerMinute = ordersPerMinute) }
+    private fun ApplicationTestBuilder.api(ordersPerMinute: Int = 30, trustedProxyHops: Int? = null): FoodApi {
+        application {
+            module(backend, simulateKitchen = false, sweepPayments = false, trustedProxyHops = trustedProxyHops, ordersPerMinute = ordersPerMinute)
+        }
         return FoodApi(createFoodHttpClient(client.engine), baseUrl = "")
     }
 
+    /** Sends the same order each time, so every call after the first is an idempotent retry the server answers. */
+    private suspend fun ApplicationTestBuilder.order(forwardedFor: String? = null): HttpStatusCode = client.post("/orders") {
+        forwardedFor?.let { header(HttpHeaders.XForwardedFor, it) }
+        contentType(ContentType.Application.Json)
+        setBody(FoodJson.encodeToString(PlaceOrderRequest.serializer(), request))
+    }.status
+
     @Test
-    fun `one address gets a limited number of order requests a minute, and the menu is not limited`() = testApplication {
-        val api = api(ordersPerMinute = 2)
+    fun `a direct client gets a limited number of order requests a minute, and the menu is not limited`() = testApplication {
+        val api = api(ordersPerMinute = 2, trustedProxyHops = 0)
         api.placeOrder(request)
         api.placeOrder(request)
 
@@ -52,6 +67,39 @@ class ServerTest {
         assertNotNull(limited.headers[HttpHeaders.RetryAfter]?.toLongOrNull(), "says how many seconds to wait")
         assertEquals(429, assertFailsWith<ApiException> { api.placeOrder(request) }.status, "the app sees the limit as HTTP 429")
         repeat(5) { api.menu() }
+    }
+
+    @Test
+    fun `behind one proxy each client address it reports has its own limit`() = testApplication {
+        api(ordersPerMinute = 1, trustedProxyHops = 1)
+
+        assertTrue(order("203.0.113.1").isSuccess())
+        assertEquals(HttpStatusCode.TooManyRequests, order("203.0.113.1"))
+        assertTrue(order("203.0.113.2").isSuccess(), "another customer behind the same proxy")
+    }
+
+    @Test
+    fun `a forged first X-Forwarded-For entry doesn't give a client a fresh limit`() = testApplication {
+        api(ordersPerMinute = 1, trustedProxyHops = 1)
+
+        assertTrue(order("203.0.113.1").isSuccess())
+        assertEquals(HttpStatusCode.TooManyRequests, order("198.51.100.7, 203.0.113.1"))
+    }
+
+    @Test
+    fun `addresses in one IPv6 slash-64 share a limit`() = testApplication {
+        api(ordersPerMinute = 1, trustedProxyHops = 1)
+
+        assertTrue(order("2001:db8:1:2::1").isSuccess())
+        assertEquals(HttpStatusCode.TooManyRequests, order("2001:db8:1:2:ffff:ffff:ffff:ffff"))
+        assertTrue(order("2001:db8:1:3::1").isSuccess(), "the next /64 is another client")
+    }
+
+    @Test
+    fun `with the proxy hops unknown, order requests are never limited per address`() = testApplication {
+        api(ordersPerMinute = 1)
+
+        repeat(5) { assertTrue(order("203.0.113.1").isSuccess()) }
     }
 
     @Test

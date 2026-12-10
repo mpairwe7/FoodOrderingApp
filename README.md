@@ -38,6 +38,7 @@ Both ends send a ping every 15 seconds. A connection that died without a goodbye
 If the server no longer knows the order, tracking stops, the screen says so and shows a reference to quote, and the phone stops offering to reopen it.
 
 **A stranger's number gets a limited number of prompts.** The server sends a number at most three payment requests per payment window. Cancelling or paying one doesn't buy another.
+Once you set `TRUSTED_PROXY_HOPS`, the server also accepts at most 30 order requests a minute from one client address and answers the rest with `429`. An IPv6 client counts as its whole /64. Unset, this limit is off, because behind a proxy every customer would share the proxy's address.
 
 **A failed payment isn't a dead end.** The order screen says when the payment request expires. If it is declined, expires or is cancelled, one tap puts the items back in the cart.
 
@@ -79,6 +80,7 @@ The emulator reaches your computer at `10.0.2.2`, the default. For a phone on th
 
 The demo server confirms payments after a few seconds. A number ending in `000` (for example `0772 123 000`) declines, and one ending in `999` never answers, so the request expires after `PAYMENT_WINDOW_SECONDS` (300 by default). That way you can see both failure paths.
 It keeps everything in memory, so restarting it clears orders.
+Set `TRUSTED_PROXY_HOPS` to the number of proxies in front of the server: `1` behind a single platform proxy or load balancer, `0` when clients connect to it directly.
 
 ## Test it
 
