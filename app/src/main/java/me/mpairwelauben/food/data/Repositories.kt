@@ -15,9 +15,12 @@ import me.mpairwelauben.food.domain.MenuRepository
 import me.mpairwelauben.food.domain.MenuSnapshot
 import me.mpairwelauben.food.domain.OrderRepository
 import me.mpairwelauben.food.shared.Cart
+import me.mpairwelauben.food.shared.CartLine
+import me.mpairwelauben.food.shared.ConnectionState
 import me.mpairwelauben.food.shared.FoodRemote
 import me.mpairwelauben.food.shared.MenuItem
 import me.mpairwelauben.food.shared.Order
+import me.mpairwelauben.food.shared.OrderLine
 import me.mpairwelauben.food.shared.PlaceOrderRequest
 import me.mpairwelauben.food.shared.PlacedOrder
 import me.mpairwelauben.food.shared.Tracking
@@ -54,6 +57,10 @@ class RoomCartRepository(
     override suspend fun removeOne(itemId: String) = dao.updateCart { it.removeOne(itemId) }
     override suspend fun clear() = dao.clearCart()
 
+    override suspend fun addAgain(lines: List<OrderLine>) = dao.updateCart { cart ->
+        lines.fold(cart) { sum, line -> sum.addLine(CartLine(line.itemId, line.name, line.unitPrice, line.quantity)) }
+    }
+
     override suspend fun checkoutKey(): String =
         dao.checkout()?.key ?: newKey().also { key -> dao.updateCheckout(newKey) { it.copy(key = key) } }
 
@@ -78,10 +85,17 @@ class RemoteOrderRepository(
      */
     private val unsaved = MutableStateFlow<Map<String, OrderEntity>>(emptyMap())
 
-    override val activeOrder: Flow<ActiveOrder?> = combine(dao.observeOrders(), unsaved) { saved, notYetSaved ->
+    /**
+     * Orders the server refused to track since the app started. Their saved copies stay on the phone, because one
+     * may have been paid for and its id is all the customer has to quote. They just stop being offered for reopening.
+     * shortcut: kept in memory, so each app start asks the server once more; store it once migrations are tested (FOOD-14).
+     */
+    private val refused = MutableStateFlow<Set<String>>(emptySet())
+
+    override val activeOrder: Flow<ActiveOrder?> = combine(dao.observeOrders(), unsaved, refused) { saved, notYetSaved, refused ->
         val savedIds = saved.map { it.id }.toSet()
         (saved + notYetSaved.values.filter { it.id !in savedIds })
-            .firstOrNull { !it.status.isFinal }
+            .firstOrNull { !it.status.isFinal && it.id !in refused }
             ?.let { ActiveOrder(it.id, it.accessToken, it.status) }
     }
 
@@ -90,7 +104,10 @@ class RemoteOrderRepository(
         remote.placeOrder(request).also { save(it.order, it.accessToken) }
 
     override fun track(orderId: String, accessToken: String): Flow<Tracking> = tracker(orderId, accessToken).onEach {
-        if (it is Tracking.Update) save(it.order, accessToken)
+        when (it) {
+            is Tracking.Update -> save(it.order, accessToken)
+            is Tracking.Connection -> if (it.state == ConnectionState.Refused) refused.update { all -> all + orderId }
+        }
     }
 
     override suspend fun cancel(orderId: String, accessToken: String): Order =

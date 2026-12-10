@@ -38,7 +38,10 @@ fun FoodNavHost() {
             )
         }
         composable<Destination.Order> {
-            OrderRoute(onBackToMenu = { nav.popBackStack<Destination.Menu>(inclusive = false) })
+            OrderRoute(
+                onBackToMenu = { nav.popBackStack<Destination.Menu>(inclusive = false) },
+                onOpenCart = { nav.navigate(Destination.Cart) { popUpTo<Destination.Menu>() } },
+            )
         }
     }
 }

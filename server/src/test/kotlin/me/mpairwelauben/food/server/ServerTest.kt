@@ -9,8 +9,11 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import me.mpairwelauben.food.shared.ApiException
+import me.mpairwelauben.food.shared.ConnectionState
 import me.mpairwelauben.food.shared.FoodApi
 import me.mpairwelauben.food.shared.InMemoryFoodBackend
 import me.mpairwelauben.food.shared.OrderProblem
@@ -106,5 +109,19 @@ class ServerTest {
         assertEquals(OrderStatus.CANCELLED, api.cancelOrder(placed.order.id, placed.accessToken).status)
         assertEquals(OrderStatus.CANCELLED, api.cancelOrder(placed.order.id, placed.accessToken).status, "409 still returns the order")
         assertEquals(404, assertFailsWith<ApiException> { api.cancelOrder(placed.order.id, "guessed-token") }.status)
+    }
+
+    @Test
+    fun `tracking an order the server doesn't know ends instead of retrying forever`() = testApplication {
+        val placed = api().placeOrder(request)
+        val tracker = OrderTracker(createFoodHttpClient(client.engine), urlFor = { "/orders/$it/events" })
+
+        // The limit turns a tracker that retries forever into a failure instead of a hung build.
+        val (wrongToken, unknownOrder) = withTimeout(10_000) {
+            tracker.track(placed.order.id, "guessed-token").toList() to tracker.track("order-99", placed.accessToken).toList()
+        }
+
+        assertEquals(Tracking.Connection(ConnectionState.Refused), wrongToken.last())
+        assertEquals(Tracking.Connection(ConnectionState.Refused), unknownOrder.last())
     }
 }

@@ -39,6 +39,11 @@ android {
         compose = true
         buildConfig = true
     }
+
+    testOptions {
+        // The screen tests render real layouts and strings on the JVM with Robolectric.
+        unitTests.isIncludeAndroidResources = true
+    }
 }
 
 kotlin {
@@ -74,4 +79,7 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.kotlin.test.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 }

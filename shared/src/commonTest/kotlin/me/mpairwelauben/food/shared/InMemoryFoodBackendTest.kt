@@ -124,11 +124,33 @@ class InMemoryFoodBackendTest {
         val first = placed(request(key = "k0"))
         val watched = backend.watch(first.order.id, first.accessToken)!!
         assertNull(backend.watch(first.order.id, "guessed"))
-        repeat(70) { placed(request(key = "k${it + 1}")) }
+        repeat(70) { placed(request(key = "k${it + 1}", phone = "0772${100_000 + it}")) }
 
         now += window
         assertEquals(71, backend.expireStalePayments().size, "more changes at once than the old 64-entry buffer held")
 
         assertEquals(OrderStatus.PAYMENT_EXPIRED, watched.value.status)
+    }
+
+    @Test
+    fun aNumberGetsOnlyAFewPaymentRequestsPerWindow() = runTest {
+        val sent = List(InMemoryFoodBackend.MAX_PROMPTS_PER_NUMBER) { placed(request(key = "k$it")) }
+
+        val refused = assertIs<PlaceResult.Rejected>(backend.place(request(key = "one-too-many")))
+        assertEquals(OrderProblem.Reason.INVALID_ORDER, refused.problem.reason)
+        placed(request(key = "someone-else", phone = "0702123456"))
+        placed(request(key = "k0")) // a retry of an accepted checkout still gets its order back
+
+        backend.cancel(sent[0].order.id, sent[0].accessToken)
+        backend.advance(sent[1].order.id, OrderStatus.PAID)
+        assertIs<PlaceResult.Rejected>(backend.place(request(key = "after-cancel")), "cancelling or paying must not buy another prompt")
+
+        now += window
+        placed(request(key = "next-window"))
+    }
+
+    @Test
+    fun anOrderSaysWhenItsPaymentRequestExpires() = runTest {
+        assertEquals(now + window, placed().order.payBy)
     }
 }

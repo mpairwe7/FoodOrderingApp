@@ -1,0 +1,4 @@
+<resources>
+    <!-- The window shown before the first frame is dark too, so a dark-theme launch doesn't flash white. -->
+    <style name="Theme.Food" parent="android:Theme.Material.NoActionBar" />
+</resources>

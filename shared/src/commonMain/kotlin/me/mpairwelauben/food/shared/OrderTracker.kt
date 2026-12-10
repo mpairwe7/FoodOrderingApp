@@ -3,18 +3,23 @@ package me.mpairwelauben.food.shared
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.bearerAuth
+import io.ktor.websocket.CloseReason
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerializationException
 
 sealed interface ConnectionState {
     data object Connecting : ConnectionState
     data object Live : ConnectionState
     data class Offline(val retryInMillis: Long) : ConnectionState
+
+    /** The server doesn't know this order or this token. Final: trying again can't change the answer. */
+    data object Refused : ConnectionState
 }
 
 sealed interface Tracking {
@@ -29,7 +34,7 @@ class OrderTracker(
 ) {
     /**
      * Follows one order over a WebSocket. The server sends the current status on every connect, so a
-     * reconnect never misses a step. Completes once the order reaches a final status.
+     * reconnect never misses a step. Completes once the order reaches a final status, or the server refuses it.
      */
     fun track(orderId: String, accessToken: String): Flow<Tracking> = channelFlow {
         var attempt = 0
@@ -52,6 +57,11 @@ class OrderTracker(
                             finished = true
                             return@webSocket
                         }
+                    }
+                    val closed = withTimeoutOrNull(1_000) { closeReason.await() }
+                    if (closed?.code == CloseReason.Codes.CANNOT_ACCEPT.code) {
+                        this@channelFlow.send(Tracking.Connection(ConnectionState.Refused))
+                        finished = true
                     }
                 }
             } catch (e: CancellationException) {

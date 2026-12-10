@@ -21,6 +21,16 @@ data class Cart(val lines: List<CartLine> = emptyList()) {
     fun increase(itemId: String): Cart =
         Cart(lines.map { if (it.itemId == itemId && it.quantity < MAX_QUANTITY) it.copy(quantity = it.quantity + 1) else it })
 
+    /**
+     * Puts back a line ordered before. A dish already in the cart keeps the price shown there; one that isn't comes
+     * back at the price it was ordered at, and the server prices the order again at checkout.
+     */
+    fun addLine(line: CartLine): Cart {
+        val existing = lines.find { it.itemId == line.itemId } ?: return Cart(lines + line.copy(quantity = line.quantity.coerceAtMost(MAX_QUANTITY)))
+        val merged = existing.copy(quantity = (existing.quantity + line.quantity).coerceAtMost(MAX_QUANTITY))
+        return Cart(lines.map { if (it.itemId == line.itemId) merged else it })
+    }
+
     fun removeOne(itemId: String): Cart = Cart(
         lines.mapNotNull { line ->
             when {

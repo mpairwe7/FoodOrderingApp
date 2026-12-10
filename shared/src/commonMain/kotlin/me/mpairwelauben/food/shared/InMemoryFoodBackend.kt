@@ -102,9 +102,19 @@ class InMemoryFoodBackend(
             if (requested.quantity !in 1..Cart.MAX_QUANTITY) return@withLock invalid("Quantities must be 1 to ${Cart.MAX_QUANTITY}")
             OrderLine(item.id, item.name, requested.quantity, item.price)
         }
+        // Anyone can type anyone's number at checkout, so a number gets only a few prompts per payment window.
+        // Cancelled and paid orders count too: each one sent a prompt, and cancelling must not buy another.
+        // shortcut: scans every order, index them by payer once orders live in a database.
+        val now = clock()
+        val recentPrompts = orders.values.count { it.payer == payer.e164 && (it.payBy ?: 0) > now }
+        if (recentPrompts >= MAX_PROMPTS_PER_NUMBER) {
+            return@withLock invalid("Too many payment requests were sent to this number. Try again in a few minutes")
+        }
+
         val quote = Pricing.quote(lines.fold(Ugx.ZERO) { sum, line -> sum + line.unitPrice * line.quantity })
         val order = Order(
-            newId(), lines, quote.subtotal, quote.delivery, payer.e164, address.value, OrderStatus.AWAITING_PAYMENT, clock(),
+            newId(), lines, quote.subtotal, quote.delivery, payer.e164, address.value, OrderStatus.AWAITING_PAYMENT, now,
+            payBy = now + paymentWindowMillis,
         )
 
         val token = newToken()
@@ -144,6 +154,9 @@ class InMemoryFoodBackend(
     companion object {
         /** MTN advises capping how long a payment request is chased; five minutes covers a slow USSD approval. */
         const val DEFAULT_PAYMENT_WINDOW_MILLIS = 5 * 60_000L
+
+        /** Room for a retry after a lost reply and a changed cart, and no more. */
+        const val MAX_PROMPTS_PER_NUMBER = 3
     }
 }
 

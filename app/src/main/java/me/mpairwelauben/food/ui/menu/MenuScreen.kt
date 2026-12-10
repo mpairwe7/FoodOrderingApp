@@ -1,16 +1,20 @@
 package me.mpairwelauben.food.ui.menu
 
-import android.text.format.DateFormat
+import android.text.format.DateUtils
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Button
@@ -33,15 +37,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import java.util.Date
 import me.mpairwelauben.food.R
 import me.mpairwelauben.food.domain.ActiveOrder
 import me.mpairwelauben.food.shared.Cart
@@ -49,7 +55,9 @@ import me.mpairwelauben.food.shared.MenuItem
 import me.mpairwelauben.food.shared.SampleMenu
 import me.mpairwelauben.food.ui.ViewModels
 import me.mpairwelauben.food.ui.headline
+import me.mpairwelauben.food.ui.screenInsets
 import me.mpairwelauben.food.ui.theme.FoodTheme
+import me.mpairwelauben.food.ui.topBarInsets
 
 @Composable
 fun MenuRoute(
@@ -73,21 +81,30 @@ fun MenuScreen(
 ) {
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(stringResource(R.string.restaurant_name))
-                        MenuStatus(state)
-                    }
-                },
-                actions = {
-                    IconButton(onClick = onRefresh) {
-                        Icon(Icons.Outlined.Refresh, contentDescription = stringResource(R.string.refresh_menu))
-                    }
-                },
-            )
+            // The freshness line sits under the bar, not in it: the bar has a fixed height and cut it off at large text.
+            // The surface keeps dishes from showing through the line as they scroll under it.
+            Surface {
+              Column {
+                TopAppBar(
+                    title = { Text(stringResource(R.string.restaurant_name), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    actions = {
+                        IconButton(onClick = onRefresh) {
+                            Icon(Icons.Outlined.Refresh, contentDescription = stringResource(R.string.refresh_menu))
+                        }
+                    },
+                    windowInsets = topBarInsets,
+                )
+                MenuStatus(
+                    state,
+                    Modifier
+                        .windowInsetsPadding(screenInsets.only(WindowInsetsSides.Horizontal))
+                        .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                )
+              }
+            }
         },
         bottomBar = { if (state.cart.itemCount > 0) CartBar(state.cart, onOpenCart) },
+        contentWindowInsets = screenInsets,
     ) { padding ->
         when {
             state.sections.isEmpty() && state.refreshing -> Box(Modifier.fillMaxSize().padding(padding), Alignment.Center) {
@@ -101,12 +118,13 @@ fun MenuScreen(
                 Text(stringResource(R.string.menu_unavailable))
                 TextButton(onClick = onRefresh) { Text(stringResource(R.string.try_again)) }
             }
-            else -> LazyColumn(contentPadding = padding) {
+            // One column on a phone; two or three on a tablet, a foldable or a phone held sideways.
+            else -> LazyVerticalGrid(GridCells.Adaptive(minSize = 320.dp), contentPadding = padding) {
                 state.activeOrder?.let { active ->
-                    item(key = "active-order") { ActiveOrderBanner(active, onTrackOrder) }
+                    item(key = "active-order", span = { GridItemSpan(maxLineSpan) }) { ActiveOrderBanner(active, onTrackOrder) }
                 }
                 state.sections.forEach { (category, items) ->
-                    item(key = "header-$category") {
+                    item(key = "header-$category", span = { GridItemSpan(maxLineSpan) }) {
                         Text(
                             category,
                             style = MaterialTheme.typography.titleSmall,
@@ -141,15 +159,24 @@ private fun ActiveOrderBanner(active: ActiveOrder, onTrackOrder: (String, String
 }
 
 @Composable
-private fun MenuStatus(state: MenuUiState) {
+private fun MenuStatus(state: MenuUiState, modifier: Modifier = Modifier) {
     val text = when {
         state.refreshing -> stringResource(R.string.menu_updating)
-        state.offline && state.fetchedAt != null ->
-            stringResource(R.string.menu_offline_saved, DateFormat.getTimeFormat(LocalContext.current).format(Date(state.fetchedAt)))
+        state.offline && state.fetchedAt != null -> {
+            // A copy saved on another day says which day, so old prices aren't taken for this morning's.
+            val day = if (DateUtils.isToday(state.fetchedAt)) 0 else DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH
+            val savedAt = DateUtils.formatDateTime(LocalContext.current, state.fetchedAt, DateUtils.FORMAT_SHOW_TIME or day)
+            stringResource(R.string.menu_offline_saved, savedAt)
+        }
         state.offline -> stringResource(R.string.menu_offline)
         else -> stringResource(R.string.menu_fresh)
     }
-    Text(text, style = MaterialTheme.typography.bodySmall)
+    Text(
+        text,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    )
 }
 
 @Composable
@@ -168,7 +195,12 @@ private fun MenuRow(item: MenuItem, quantity: Int, onAdd: (MenuItem) -> Unit, on
         trailingContent = {
             when {
                 !item.available -> Unit
-                quantity == 0 -> FilledTonalButton(onClick = { onAdd(item) }) { Text(stringResource(R.string.add)) }
+                quantity == 0 -> {
+                    val addLabel = stringResource(R.string.add_one, item.name)
+                    FilledTonalButton(onClick = { onAdd(item) }, Modifier.semantics { contentDescription = addLabel }) {
+                        Text(stringResource(R.string.add))
+                    }
+                }
                 else -> QuantityStepper(item, quantity, onAdd, onRemove)
             }
         },
@@ -184,7 +216,11 @@ private fun QuantityStepper(item: MenuItem, quantity: Int, onAdd: (MenuItem) -> 
             Text("−", style = MaterialTheme.typography.titleLarge)
         }
         Text("$quantity", style = MaterialTheme.typography.titleMedium)
-        TextButton(onClick = { onAdd(item) }, modifier = Modifier.semantics { contentDescription = addLabel }) {
+        TextButton(
+            onClick = { onAdd(item) },
+            enabled = quantity < Cart.MAX_QUANTITY,
+            modifier = Modifier.semantics { contentDescription = addLabel },
+        ) {
             Text("+", style = MaterialTheme.typography.titleLarge)
         }
     }
@@ -194,11 +230,18 @@ private fun QuantityStepper(item: MenuItem, quantity: Int, onAdd: (MenuItem) -> 
 private fun CartBar(cart: Cart, onOpenCart: () -> Unit) {
     Surface(tonalElevation = 3.dp) {
         Row(
-            Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
+            Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(screenInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(pluralStringResource(R.plurals.cart_summary, cart.itemCount, cart.itemCount, cart.subtotal.format()))
+            // The summary takes what the button leaves, so large text wraps instead of pushing the button away.
+            Text(
+                pluralStringResource(R.plurals.cart_summary, cart.itemCount, cart.itemCount, cart.subtotal.format()),
+                Modifier.weight(1f),
+            )
             Button(onClick = onOpenCart) { Text(stringResource(R.string.view_cart)) }
         }
     }

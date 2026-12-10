@@ -96,4 +96,25 @@ class RemoteOrderRepositoryTest {
 
         assertEquals(ActiveOrder("order-1", "token-1", OrderStatus.PAID), repository().activeOrder.first(), "saved on the phone, not just in memory")
     }
+
+    @Test
+    fun `an order the server no longer has stops being offered, but its record stays on the phone`() = runTest {
+        repository().place(request)
+        val orders = repository(listOf(Tracking.Connection(ConnectionState.Refused)))
+
+        orders.track("order-1", "token-1").toList()
+
+        assertNull(orders.activeOrder.first())
+        assertEquals("order-1", dao.order("order-1")?.id, "it may have been paid for, so the id is kept to quote")
+    }
+
+    @Test
+    fun `ordering again adds the old lines to the cart`() = runTest {
+        val cart = RoomCartRepository(dao)
+        cart.add(me.mpairwelauben.food.shared.SampleMenu.items.first { it.id == "rolex" })
+
+        cart.addAgain(repository().place(request).order.lines)
+
+        assertEquals(2, cart.current().quantityOf("rolex"))
+    }
 }

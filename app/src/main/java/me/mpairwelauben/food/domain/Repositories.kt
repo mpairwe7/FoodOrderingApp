@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.Flow
 import me.mpairwelauben.food.shared.Cart
 import me.mpairwelauben.food.shared.MenuItem
 import me.mpairwelauben.food.shared.Order
+import me.mpairwelauben.food.shared.OrderLine
 import me.mpairwelauben.food.shared.OrderStatus
 import me.mpairwelauben.food.shared.PlaceOrderRequest
 import me.mpairwelauben.food.shared.PlacedOrder
@@ -33,6 +34,9 @@ interface CartRepository {
     suspend fun removeOne(itemId: String)
     suspend fun clear()
 
+    /** Puts the lines of an earlier order back in the cart, on top of whatever is in it. */
+    suspend fun addAgain(lines: List<OrderLine>)
+
     /** The idempotency key for the checkout in progress. It survives app restarts until [newCheckoutKey]. */
     suspend fun checkoutKey(): String
     suspend fun newCheckoutKey()
@@ -48,7 +52,10 @@ interface OrderRepository {
     /** Places the order and keeps it on the phone, so it can be reopened later. */
     suspend fun place(request: PlaceOrderRequest): PlacedOrder
 
-    /** Live status for one order; each update is also saved on the phone. */
+    /**
+     * Live status for one order; each update is also saved on the phone. If the server refuses the order, the flow
+     * ends with [me.mpairwelauben.food.shared.ConnectionState.Refused] and [activeOrder] stops offering that order.
+     */
     fun track(orderId: String, accessToken: String): Flow<Tracking>
 
     /** Asks to cancel an unpaid order and returns it as it now stands. */

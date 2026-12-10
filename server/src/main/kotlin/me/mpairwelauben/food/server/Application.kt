@@ -49,7 +49,11 @@ fun Application.module(
     sweepPayments: Boolean = true,
 ) {
     install(ContentNegotiation) { json(FoodJson) }
-    install(WebSockets)
+    install(WebSockets) {
+        // A phone that drops off the network sends no goodbye; pings find the dead socket so it can be freed.
+        pingPeriodMillis = 15_000
+        timeoutMillis = 30_000
+    }
     val kitchen = Kitchen(backend, scope = this)
     if (sweepPayments) {
         // Tells live trackers about expired payment requests; reads already expire them lazily.

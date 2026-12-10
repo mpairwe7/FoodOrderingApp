@@ -1,5 +1,6 @@
 package me.mpairwelauben.food.ui.cart
 
+import androidx.lifecycle.SavedStateHandle
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
@@ -57,22 +58,53 @@ class CartViewModelTest {
     }
 
     @Test
-    fun `pay is enabled only with items, a recognised number and an address`() = runWithViewModel { viewModel ->
-        viewModel.onPhoneChange("0772123456")
-        viewModel.onAddressChange("Plot 12, Ntinda")
+    fun `pay is available once the cart has items, and a wrong detail is explained on tap`() = runWithViewModel { viewModel ->
+        viewModel.onPhoneChange("0772")
+        viewModel.onAddressChange("abc")
         assertFalse(viewModel.state.value.canPay, "empty cart")
 
         cart.add(SampleMenu.items.first())
-        viewModel.onPhoneChange("0772")
-        assertFalse(viewModel.state.value.canPay, "incomplete number")
+        assertTrue(viewModel.state.value.canPay, "a greyed-out button can't say what is wrong")
+
+        viewModel.pay()
+        assertEquals(CheckoutError.Invalid(CheckoutProblem.PHONE), viewModel.state.value.form.error)
 
         viewModel.onPhoneChange("0702 123 456")
-        viewModel.onAddressChange("abc")
-        assertFalse(viewModel.state.value.canPay, "address too short")
-
-        viewModel.onAddressChange("Plot 12, Ntinda")
+        assertNull(viewModel.state.value.form.error, "editing clears the message")
         assertEquals(MobileMoneyNetwork.AIRTEL_MONEY, viewModel.state.value.network)
-        assertTrue(viewModel.state.value.canPay)
+        viewModel.pay()
+        assertEquals(CheckoutError.Invalid(CheckoutProblem.ADDRESS), viewModel.state.value.form.error)
+    }
+
+    @Test
+    fun `what was typed comes back after Android kills the app`() = runTest {
+        val saved = SavedStateHandle()
+        cart.rememberDetails(CheckoutDetails("0772 123 456", "Plot 12, Ntinda"))
+        CartViewModel(cart, PlaceOrderUseCase(cart, orders, waitBeforeRetry = {}), saved).apply {
+            onPhoneChange("0702 999 111")
+            onAddressChange("Kira Road, next to the police station")
+        }
+
+        val restored = CartViewModel(cart, PlaceOrderUseCase(cart, orders, waitBeforeRetry = {}), saved)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { restored.state.collect {} }
+
+        assertEquals("0702 999 111", restored.state.value.form.phone)
+        assertEquals("Kira Road, next to the police station", restored.state.value.form.address)
+    }
+
+    @Test
+    fun `editing only the address keeps the suggested number through a restart`() = runTest {
+        val saved = SavedStateHandle()
+        cart.rememberDetails(CheckoutDetails("0772 123 456", "Plot 12, Ntinda"))
+        val first = CartViewModel(cart, PlaceOrderUseCase(cart, orders, waitBeforeRetry = {}), saved)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { first.state.collect {} }
+        first.onAddressChange("Kira Road, next to the police station")
+
+        val restored = CartViewModel(cart, PlaceOrderUseCase(cart, orders, waitBeforeRetry = {}), saved)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { restored.state.collect {} }
+
+        assertEquals("0772 123 456", restored.state.value.form.phone)
+        assertEquals("Kira Road, next to the police station", restored.state.value.form.address)
     }
 
     @Test

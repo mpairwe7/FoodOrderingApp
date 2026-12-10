@@ -1,5 +1,6 @@
 package me.mpairwelauben.food.ui.cart
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -14,7 +15,6 @@ import me.mpairwelauben.food.domain.CheckoutProblem
 import me.mpairwelauben.food.domain.CheckoutResult
 import me.mpairwelauben.food.domain.PlaceOrderUseCase
 import me.mpairwelauben.food.shared.Cart
-import me.mpairwelauben.food.shared.DeliveryAddress
 import me.mpairwelauben.food.shared.MobileMoneyNetwork
 import me.mpairwelauben.food.shared.MobileMoneyNumber
 import me.mpairwelauben.food.shared.PlacedOrder
@@ -42,12 +42,18 @@ data class CartUiState(
 ) {
     /** Shown under the phone field as soon as the number is recognisable. */
     val network: MobileMoneyNetwork? get() = MobileMoneyNumber.parse(form.phone)?.network
-    val addressValid: Boolean get() = DeliveryAddress.parse(form.address) != null
-    val canPay: Boolean get() = cart.lines.isNotEmpty() && network != null && addressValid && !form.paying
+
+    /** Pay stays available with a wrong number or address: tapping it is how the customer finds out what to fix. */
+    val canPay: Boolean get() = cart.lines.isNotEmpty() && !form.paying
 }
 
-class CartViewModel(private val cart: CartRepository, private val placeOrder: PlaceOrderUseCase) : ViewModel() {
-    private val form = MutableStateFlow(CheckoutForm())
+class CartViewModel(
+    private val cart: CartRepository,
+    private val placeOrder: PlaceOrderUseCase,
+    /** Keeps what was typed when Android kills the app in the background, as it often does on small phones. */
+    private val typed: SavedStateHandle = SavedStateHandle(),
+) : ViewModel() {
+    private val form = MutableStateFlow(CheckoutForm(phone = typed[PHONE] ?: "", address = typed[ADDRESS] ?: ""))
 
     val state: StateFlow<CartUiState> = combine(cart.cart, form) { cart, form ->
         CartUiState(cart, Pricing.quote(cart.subtotal), form)
@@ -58,12 +64,21 @@ class CartViewModel(private val cart: CartRepository, private val placeOrder: Pl
         viewModelScope.launch {
             val saved = cart.savedDetails()
             form.update { if (it.phone.isEmpty() && it.address.isEmpty()) it.copy(phone = saved.phone, address = saved.address) else it }
+            // Kept like anything typed, so editing one field and losing the app doesn't blank the other.
+            typed[PHONE] = form.value.phone
+            typed[ADDRESS] = form.value.address
         }
     }
 
-    fun onPhoneChange(phone: String) = form.update { it.copy(phone = phone, error = null) }
+    fun onPhoneChange(phone: String) {
+        typed[PHONE] = phone
+        form.update { it.copy(phone = phone, error = null) }
+    }
 
-    fun onAddressChange(address: String) = form.update { it.copy(address = address, error = null) }
+    fun onAddressChange(address: String) {
+        typed[ADDRESS] = address
+        form.update { it.copy(address = address, error = null) }
+    }
 
     fun increase(itemId: String) {
         viewModelScope.launch { cart.increase(itemId) }
@@ -91,4 +106,9 @@ class CartViewModel(private val cart: CartRepository, private val placeOrder: Pl
 
     /** The screen calls this after navigating to the order, so going back doesn't navigate again. */
     fun onOrderOpened() = form.update { it.copy(placedOrder = null) }
+
+    private companion object {
+        const val PHONE = "phone"
+        const val ADDRESS = "address"
+    }
 }

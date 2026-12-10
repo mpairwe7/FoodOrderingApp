@@ -24,6 +24,8 @@ data class Order(
     val updatedAt: Long,
     /** Goes up by one on every status change, so a stale copy can be recognised and dropped. */
     val version: Int = 0,
+    /** When the payment request expires if nobody approves it. It stays set after the order moves on. */
+    val payBy: Long? = null,
 ) {
     val total: Ugx get() = subtotal + delivery
 }

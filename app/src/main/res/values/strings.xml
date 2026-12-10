@@ -48,7 +48,14 @@
     <string name="status_payment_failed">The payment was declined</string>
     <string name="status_payment_expired">The payment request expired</string>
     <string name="status_cancelled">The order was cancelled</string>
-    <string name="no_money_taken">No money was taken. You can place the order again from the menu.</string>
+    <string name="no_money_taken">You haven\'t been charged for this order. If a payment prompt for it still appears on your phone, decline it.</string>
+    <string name="order_again">Put these items back in the cart</string>
+    <string name="approve_by">Approve it by %1$s. After that the request expires.</string>
+    <string name="order_reference">Order %1$s</string>
+    <string name="order_not_found">We can\'t find this order any more. If money left your account for it, contact the restaurant and quote this reference.</string>
+    <string name="step_done">Done</string>
+    <string name="step_not_yet">Not yet</string>
+    <string name="sending_payment_request">Sending the payment request…</string>
     <string name="paid_total">Total %1$s</string>
     <string name="tracking_live">Live updates</string>
     <string name="tracking_connecting">Connecting…</string>
