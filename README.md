@@ -67,7 +67,7 @@ You need JDK 17 and the Android SDK (API 35).
 
 The emulator reaches your computer at `10.0.2.2`, the default. For a phone on the same network, pass `-PfoodApiUrl=http://<your-computer>:8080` and add that address to `network_security_config.xml`.
 
-The demo server confirms payments after a few seconds. A number ending in `000` (for example `0772 123 000`) declines, so you can see the failure path.
+The demo server confirms payments after a few seconds. A number ending in `000` (for example `0772 123 000`) declines, and one ending in `999` never answers, so the request expires after `PAYMENT_WINDOW_SECONDS` (300 by default). That way you can see both failure paths.
 It keeps everything in memory, so restarting it clears orders.
 
 ## Test it
@@ -79,6 +79,10 @@ It keeps everything in memory, so restarting it clears orders.
 On macOS, `./gradlew :shared:iosSimulatorArm64Test` runs the shared tests on the iOS simulator.
 
 `PlaceOrderUseCaseTest` runs checkout against the real backend logic with a network that can fail before sending or lose the reply. It checks that a lost reply charges once, that an unreachable server keeps the cart and key, and that a changed cart starts a fresh checkout.
+
+## Quality audit
+
+The December 2026 audit of user flows, UX and robustness is in [docs/quality/ux-audit-2026-12.md](docs/quality/ux-audit-2026-12.md), and the reusable prompt behind it is [docs/quality/audit-prompt.md](docs/quality/audit-prompt.md). It added payment-request expiry, a required delivery address, cancelling a pending payment, reopening an order in progress, remembered checkout details, and Android 16 targeting.
 
 ## Decisions
 
