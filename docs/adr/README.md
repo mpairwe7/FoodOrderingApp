@@ -9,3 +9,6 @@ Each record follows [MADR 4.0](https://adr.github.io/madr/).
 | [ADR-0003](ADR-0003-order-tracking-over-websocket.md) | Order tracking over a per-order WebSocket that resends the current state | Accepted |
 | [ADR-0004](ADR-0004-per-order-access-tokens.md) | Per-order access tokens for reading and tracking orders | Accepted |
 | [ADR-0005](ADR-0005-payment-request-expiry.md) | Payment requests expire, enforced on read and by a sweeper | Accepted |
+| [ADR-0006](ADR-0006-cap-payment-requests-per-number.md) | A number gets only a few payment requests per payment window | Accepted |
+| [ADR-0007](ADR-0007-tracking-ends-on-refusal-and-detects-dead-connections.md) | Tracking ends when the server refuses the order, and notices dead connections | Accepted |
+| [ADR-0008](ADR-0008-screen-tests-on-the-jvm.md) | Screen tests run on the JVM with Robolectric | Accepted |

@@ -43,6 +43,20 @@ UX states
 
 Accessibility (WCAG 2.2 AA and Android guidance)
 - Touch targets of at least 48×48dp, labels on every icon button, state descriptions on custom toggles and disabled rows, headings for sections, live regions for status changes, and no meaning carried by colour alone.
+- At 200% text on a 320dp-wide phone, is every control still on screen and is any text cut off? Check fixed-height bars and rows that put text beside a button.
+- Is a button ever disabled without the screen saying why? Can a person find out what to fix by trying?
+- Does a busy control keep a name (not only a spinner)? Do input fields declare their purpose for autofill?
+- Is every time limit shown to the person it applies to?
+
+Responsiveness and adaptability (Android adaptive app quality guidelines)
+- Does each screen use a wide window (tablet, foldable, landscape phone, desktop window) instead of stretching one column, and do forms and buttons stop at a readable width?
+- Is content clear of the system bars, the keyboard and the display cutout in both orientations?
+- Does what the person typed survive rotation and the app being killed in the background?
+- Is the launch window right in dark theme?
+
+Requirements
+- For each flow, what would a customer reasonably expect that is missing? For example a way to retry a failed payment, a reference to quote to support, or a limit on what a stranger can trigger with someone else's phone number.
+- Do dependencies with published security advisories have a fixed version available?
 
 Security and privacy (OWASP MASVS 2.x, MASWE)
 - Are bearer tokens, phone numbers, addresses and identity documents excluded from cloud backup and device transfer? Is cleartext traffic limited to local debug hosts?
@@ -79,6 +93,8 @@ Do not report a gap you cannot point to in the code or reproduce. Do not pad the
 - Phase 3: larger items, written up as a roadmap with the reason each was deferred.
 
 After each phase: build, run every test, lint, and build the minified release. Then rerun this prompt on the changed code and confirm that each finding is closed or deliberately deferred.
+
+Prove accessibility and layout findings with a test that renders the screen (a small phone, a tablet, 200% text) and fails before the fix. Reading the code is how the first pass of this audit missed a button pushed off the screen.
 
 ## Output
 

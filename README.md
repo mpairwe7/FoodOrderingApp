@@ -33,7 +33,15 @@ If the cart changed since that attempt, the server refuses the old key (`409`). 
 
 **The order status is a state machine.** `OrderFlow` lists which status may follow which (awaiting payment, paid, preparing, out for delivery, delivered, or payment failed or cancelled). Illegal jumps, such as delivered before paid, are refused on the server.
 
-**Tracking is live and misses nothing.** The order screen opens a WebSocket for that one order. The server sends the current status on every connect, then each newer one, so a reconnect after a network drop catches up without polling. The server keeps only each order's latest state, so a slow connection skips straight to the newest status instead of falling behind, and a burst of changes to other orders can't push this one's final status out. Each order carries a version that only goes up. The screen and the copy saved on the phone accept only a newer version, so a late reply can't take an order back from delivered to paid. The socket closes when the order is finished, and 5 seconds after the screen goes away.
+**Tracking is live and misses nothing.** The order screen opens a WebSocket for that one order, and so does the menu while an order is in progress, so the "Your order" banner never shows an old status. The server sends the current status on every connect, then each newer one, so a reconnect after a network drop catches up without polling. The server keeps only each order's latest state, so a slow connection skips straight to the newest status instead of falling behind, and a burst of changes to other orders can't push this one's final status out. Each order carries a version that only goes up. The screen and the copy saved on the phone accept only a newer version, so a late reply can't take an order back from delivered to paid. The socket closes when the order is finished, and 5 seconds after the screen goes away.
+Both ends send a ping every 15 seconds. A connection that died without a goodbye shows as offline within 30 seconds and reconnects, instead of claiming to be live.
+If the server no longer knows the order, tracking stops, the screen says so and shows a reference to quote, and the phone stops offering to reopen it.
+
+**A stranger's number gets a limited number of prompts.** The server sends a number at most three payment requests per payment window. Cancelling or paying one doesn't buy another.
+
+**A failed payment isn't a dead end.** The order screen says when the payment request expires. If it is declined, expires or is cancelled, one tap puts the items back in the cart.
+
+**It works with large text, a screen reader, and a wide window.** At 200% text on a small phone the cart button, Pay and Cancel stay on screen and readable. Progress steps and field errors carry a spoken state as well as a visual one. The menu shows two or three columns once the window is 640dp wide, as on a tablet, an unfolded foldable or a large phone held sideways, and forms stop at a readable width.
 
 **The menu works offline.** The saved menu shows at once, a download replaces it in a single transaction, and the top bar says when the saved copy is from.
 
@@ -41,7 +49,8 @@ If the cart changed since that attempt, the server refuses the old key (`409`). 
 
 | Concept | Where |
 |---|---|
-| Jetpack Compose, Material 3, accessibility | `app/.../ui/menu`, `ui/cart`, `ui/order` (content descriptions on steppers, live region on the order status) |
+| Jetpack Compose, Material 3, accessibility | `app/.../ui/menu`, `ui/cart`, `ui/order` (named controls, spoken step states, live regions for status and errors, autofill purposes on the checkout fields) |
+| Adaptive layout and insets | `app/.../ui/Layout.kt` (system bars and camera cutout, reading width), the adaptive grid in `MenuScreen` |
 | Type-safe Navigation Compose | `app/.../ui/FoodNavHost.kt`, with the order id as a typed route argument |
 | MVVM | `MenuViewModel`, `CartViewModel`, `OrderViewModel`, each exposing one `StateFlow` |
 | Clean Architecture | `app/.../domain` (interfaces and `PlaceOrderUseCase`), `app/.../data` (Room and network implementations) |
@@ -52,10 +61,11 @@ If the cart changed since that attempt, the server refuses the old key (`409`). 
 | Mobile money | `MobileMoneyNumber` (MTN and Airtel Uganda prefixes), payment prompt flow, failure path |
 | Kotlin Multiplatform | `shared` builds for the JVM and iOS; CI runs its tests on both |
 | Unit tests | `shared/src/commonTest`, `app/src/test`, `server/src/test` |
+| Screen tests | `app/src/test/.../ui/ScreensTest.kt` renders the screens on the JVM at phone and tablet sizes and at 200% text |
 
 ## Run it
 
-You need JDK 17 and the Android SDK (API 35).
+You need JDK 17 and the Android SDK (API 36).
 
 ```bash
 ./gradlew :server:run
@@ -80,9 +90,14 @@ On macOS, `./gradlew :shared:iosSimulatorArm64Test` runs the shared tests on the
 
 `PlaceOrderUseCaseTest` runs checkout against the real backend logic with a network that can fail before sending or lose the reply. It checks that a lost reply charges once, that an unreachable server keeps the cart and key, and that a changed cart starts a fresh checkout.
 
+`ScreensTest` renders the menu, cart and order screens with Robolectric, with no emulator. It checks that controls stay on screen and readable at 200% text on a 320dp phone, that the layout uses a tablet's width, and that a screen reader gets names and states. The first run downloads an Android 15 image for Robolectric.
+
+`SilentConnectionTest` runs the network engine the app is built with against a server that stops answering. It checks that tracking reports offline with pings on, and stays "live" with them off.
+
 ## Quality audit
 
-The December 2026 audit of user flows, UX and robustness is in [docs/quality/ux-audit-2026-12.md](docs/quality/ux-audit-2026-12.md), and the reusable prompt behind it is [docs/quality/audit-prompt.md](docs/quality/audit-prompt.md). It added payment-request expiry, a required delivery address, cancelling a pending payment, reopening an order in progress, remembered checkout details, and Android 16 targeting.
+The December 2026 audit of user flows, UX and robustness is in [docs/quality/ux-audit-2026-12.md](docs/quality/ux-audit-2026-12.md), and the reusable prompt behind it is [docs/quality/audit-prompt.md](docs/quality/audit-prompt.md). The first pass added payment-request expiry, a required delivery address, cancelling a pending payment, reopening an order in progress, remembered checkout details, and Android 16 targeting.
+The second pass covered each flow again, plus accessibility, large text, wide windows and missing requirements. It added the live order banner, a Pay button that explains what is wrong, an end state for an order the server lost, the cap on payment requests per number, keepalive pings, the adaptive menu, and the screen tests.
 
 ## Decisions
 

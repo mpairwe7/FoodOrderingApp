@@ -26,7 +26,7 @@ PAYMENT_EXPIRED is final, so a payment that lands later is refused.
 ### Consequences
 
 * Good, because correctness never depends on the sweeper running on time.
-* Good, because the customer always reaches a clear end state, with "No money was taken".
+* Good, because the customer always reaches a clear end state. The order carries `payBy`, so the app says when the request expires, and afterwards tells the customer to decline a prompt that still appears.
 * Bad, because a late payment that the provider did take needs a refund; that reconciliation path is on the roadmap (FOOD-11).
 
 ## Confirmation
