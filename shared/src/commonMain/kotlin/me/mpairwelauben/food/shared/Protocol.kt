@@ -14,7 +14,12 @@ data class RequestedLine(val itemId: String, val quantity: Int)
  * a dropped response returns the first order instead of charging twice.
  */
 @Serializable
-data class PlaceOrderRequest(val idempotencyKey: String, val lines: List<RequestedLine>, val payerPhone: String)
+data class PlaceOrderRequest(
+    val idempotencyKey: String,
+    val lines: List<RequestedLine>,
+    val payerPhone: String,
+    val deliveryAddress: String,
+)
 
 /**
  * Answer to `POST /orders`. Only the client that placed the order gets [accessToken], and reading the order

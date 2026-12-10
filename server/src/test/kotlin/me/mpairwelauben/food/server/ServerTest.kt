@@ -9,8 +9,11 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import me.mpairwelauben.food.shared.ApiException
+import me.mpairwelauben.food.shared.ConnectionState
 import me.mpairwelauben.food.shared.FoodApi
 import me.mpairwelauben.food.shared.InMemoryFoodBackend
 import me.mpairwelauben.food.shared.OrderProblem
@@ -26,10 +29,10 @@ import me.mpairwelauben.food.shared.createFoodHttpClient
 class ServerTest {
     private var nextId = 0
     private val backend = InMemoryFoodBackend(clock = { 1_000 }, newId = { "order-${++nextId}" }, newToken = { "token-$nextId" })
-    private val request = PlaceOrderRequest("checkout-1", listOf(RequestedLine("luwombo", 2)), "0772 123 456")
+    private val request = PlaceOrderRequest("checkout-1", listOf(RequestedLine("luwombo", 2)), "0772 123 456", "Plot 12, Ntinda")
 
     private fun ApplicationTestBuilder.api(): FoodApi {
-        application { module(backend, simulateKitchen = false) }
+        application { module(backend, simulateKitchen = false, sweepPayments = false) }
         return FoodApi(createFoodHttpClient(client.engine), baseUrl = "")
     }
 
@@ -96,5 +99,29 @@ class ServerTest {
 
         assertEquals(404, stranger.status)
         assertEquals(404, unknown.status, "an unknown id and a wrong token look the same")
+    }
+
+    @Test
+    fun `an unpaid order can be cancelled, and cancelling again is refused`() = testApplication {
+        val api = api()
+        val placed = api.placeOrder(request)
+
+        assertEquals(OrderStatus.CANCELLED, api.cancelOrder(placed.order.id, placed.accessToken).status)
+        assertEquals(OrderStatus.CANCELLED, api.cancelOrder(placed.order.id, placed.accessToken).status, "409 still returns the order")
+        assertEquals(404, assertFailsWith<ApiException> { api.cancelOrder(placed.order.id, "guessed-token") }.status)
+    }
+
+    @Test
+    fun `tracking an order the server doesn't know ends instead of retrying forever`() = testApplication {
+        val placed = api().placeOrder(request)
+        val tracker = OrderTracker(createFoodHttpClient(client.engine), urlFor = { "/orders/$it/events" })
+
+        // The limit turns a tracker that retries forever into a failure instead of a hung build.
+        val (wrongToken, unknownOrder) = withTimeout(10_000) {
+            tracker.track(placed.order.id, "guessed-token").toList() to tracker.track("order-99", placed.accessToken).toList()
+        }
+
+        assertEquals(Tracking.Connection(ConnectionState.Refused), wrongToken.last())
+        assertEquals(Tracking.Connection(ConnectionState.Refused), unknownOrder.last())
     }
 }

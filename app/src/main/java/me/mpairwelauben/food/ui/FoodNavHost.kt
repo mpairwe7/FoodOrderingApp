@@ -26,7 +26,10 @@ fun FoodNavHost() {
     val nav = rememberNavController()
     NavHost(nav, startDestination = Destination.Menu) {
         composable<Destination.Menu> {
-            MenuRoute(onOpenCart = { nav.navigate(Destination.Cart) })
+            MenuRoute(
+                onOpenCart = { nav.navigate(Destination.Cart) },
+                onTrackOrder = { id, token -> nav.navigate(Destination.Order(id, token)) },
+            )
         }
         composable<Destination.Cart> {
             CartRoute(
@@ -35,7 +38,10 @@ fun FoodNavHost() {
             )
         }
         composable<Destination.Order> {
-            OrderRoute(onBackToMenu = { nav.popBackStack<Destination.Menu>(inclusive = false) })
+            OrderRoute(
+                onBackToMenu = { nav.popBackStack<Destination.Menu>(inclusive = false) },
+                onOpenCart = { nav.navigate(Destination.Cart) { popUpTo<Destination.Menu>() } },
+            )
         }
     }
 }

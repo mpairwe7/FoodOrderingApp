@@ -8,12 +8,12 @@ plugins {
 
 android {
     namespace = "me.mpairwelauben.food"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "me.mpairwelauben.food"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 1
         versionName = "1.0"
 
@@ -39,10 +39,20 @@ android {
         compose = true
         buildConfig = true
     }
+
+    testOptions {
+        // The screen tests render real layouts and strings on the JVM with Robolectric.
+        unitTests.isIncludeAndroidResources = true
+    }
 }
 
 kotlin {
     jvmToolchain(17)
+}
+
+ksp {
+    // Exported schemas let future migrations be tested against each released version.
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 dependencies {
@@ -69,4 +79,7 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.kotlin.test.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 }

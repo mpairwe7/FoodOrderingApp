@@ -10,12 +10,12 @@ import me.mpairwelauben.food.ui.menu.MenuViewModel
 import me.mpairwelauben.food.ui.order.OrderViewModel
 
 object ViewModels {
-    val menu = viewModelFactory { initializer { MenuViewModel(container.menu, container.cart) } }
-    val cart = viewModelFactory { initializer { CartViewModel(container.cart, container.placeOrder) } }
+    val menu = viewModelFactory { initializer { MenuViewModel(container.menu, container.cart, container.orders) } }
+    val cart = viewModelFactory { initializer { CartViewModel(container.cart, container.placeOrder, createSavedStateHandle()) } }
     val order = viewModelFactory {
         initializer {
             val route = createSavedStateHandle().toRoute<Destination.Order>()
-            OrderViewModel(route.orderId, route.accessToken, container.orders)
+            OrderViewModel(route.orderId, route.accessToken, container.orders, container.cart)
         }
     }
 }

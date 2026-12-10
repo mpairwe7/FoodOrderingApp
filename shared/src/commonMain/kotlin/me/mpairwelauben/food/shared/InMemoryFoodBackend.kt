@@ -1,10 +1,8 @@
 package me.mpairwelauben.food.shared
 
-import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -14,40 +12,77 @@ sealed interface PlaceResult {
     data class Rejected(val problem: OrderProblem) : PlaceResult
 }
 
+sealed interface CancelResult {
+    data class Cancelled(val order: Order) : CancelResult
+
+    /** Payment already went through (or the order already ended), so it can't be cancelled from the app. */
+    data class TooLate(val order: Order) : CancelResult
+    data object NotFound : CancelResult
+}
+
 /**
  * The restaurant's state. The Ktor server wraps it in HTTP, and app tests use it as the backend,
  * so both sides run against the same ordering rules.
+ *
+ * A payment request that isn't approved within [paymentWindowMillis] expires. Every read applies the expiry
+ * lazily, so correctness never depends on [expireStalePayments] running on time; the sweeper only makes sure
+ * live trackers hear about it.
  */
 class InMemoryFoodBackend(
     private val menu: List<MenuItem> = SampleMenu.items,
     private val clock: () -> Long,
     private val newId: () -> String,
     private val newToken: () -> String,
+    private val paymentWindowMillis: Long = DEFAULT_PAYMENT_WINDOW_MILLIS,
 ) {
     private val mutex = Mutex()
     private val menuById = menu.associateBy { it.id }
     private val orders = mutableMapOf<String, Order>()
     private val tokens = mutableMapOf<String, String>() // order id -> access token
     private val checkouts = mutableMapOf<String, Pair<String, String>>() // key -> (request fingerprint, order id)
-    private val changes = MutableSharedFlow<Order>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
-
-    val updates: SharedFlow<Order> = changes.asSharedFlow()
-    val subscribers: StateFlow<Int> = changes.subscriptionCount
+    private val live = mutableMapOf<String, MutableStateFlow<Order>>() // order id -> its latest state
 
     fun menu() = MenuResponse(menu, SampleMenu.UPDATED_AT)
 
     /** The order, but only for the holder of its access token. Unknown id and wrong token look the same. */
     suspend fun order(id: String, accessToken: String?): Order? = mutex.withLock {
-        orders[id]?.takeIf { accessToken != null && tokens[id] == accessToken }
+        if (accessToken == null || tokens[id] != accessToken) return@withLock null
+        current(id)
+    }
+
+    /**
+     * The order's latest state, for the holder of its access token, starting with the current one. Each order
+     * keeps only its newest state, so a burst of changes to other orders can never push this order's final
+     * state out of a shared buffer.
+     */
+    suspend fun watch(id: String, accessToken: String?): StateFlow<Order>? = mutex.withLock {
+        if (accessToken == null || tokens[id] != accessToken) return@withLock null
+        current(id)
+        live.getValue(id).asStateFlow()
+    }
+
+    /** Expires every payment request older than the window. Returns the orders it expired. */
+    suspend fun expireStalePayments(): List<Order> = mutex.withLock {
+        orders.keys.toList().mapNotNull { id -> orders.getValue(id).takeIf { isStale(it) }?.let { current(id) } }
+    }
+
+    /** Cancels an order whose payment hasn't been approved yet. */
+    suspend fun cancel(id: String, accessToken: String?): CancelResult = mutex.withLock {
+        if (accessToken == null || tokens[id] != accessToken) return@withLock CancelResult.NotFound
+        val order = current(id)!!
+        if (order.status != OrderStatus.AWAITING_PAYMENT) return@withLock CancelResult.TooLate(order)
+        CancelResult.Cancelled(store(order, OrderStatus.CANCELLED))
     }
 
     suspend fun place(request: PlaceOrderRequest): PlaceResult = mutex.withLock {
+        val address = DeliveryAddress.parse(request.deliveryAddress)
         val fingerprint = request.lines.sortedBy { it.itemId }.joinToString { "${it.itemId}x${it.quantity}" } +
-            "|" + (MobileMoneyNumber.parse(request.payerPhone)?.e164 ?: request.payerPhone)
+            "|" + (MobileMoneyNumber.parse(request.payerPhone)?.e164 ?: request.payerPhone) +
+            "|" + (address?.value ?: request.deliveryAddress)
 
         checkouts[request.idempotencyKey]?.let { (seenFingerprint, orderId) ->
             return@withLock if (seenFingerprint == fingerprint) {
-                PlaceResult.Placed(orders.getValue(orderId), tokens.getValue(orderId), created = false)
+                PlaceResult.Placed(current(orderId)!!, tokens.getValue(orderId), created = false)
             } else {
                 rejected(OrderProblem.Reason.KEY_REUSED, "This checkout was already used for a different order")
             }
@@ -55,6 +90,9 @@ class InMemoryFoodBackend(
 
         val payer = MobileMoneyNumber.parse(request.payerPhone)
             ?: return@withLock invalid("Enter an MTN or Airtel Uganda number")
+        if (address == null) {
+            return@withLock invalid("Enter a delivery address or landmark of ${DeliveryAddress.MIN_LENGTH} to ${DeliveryAddress.MAX_LENGTH} characters")
+        }
         if (request.lines.isEmpty()) return@withLock invalid("Your cart is empty")
         if (request.lines.distinctBy { it.itemId }.size != request.lines.size) return@withLock invalid("Each item may appear once")
 
@@ -64,30 +102,62 @@ class InMemoryFoodBackend(
             if (requested.quantity !in 1..Cart.MAX_QUANTITY) return@withLock invalid("Quantities must be 1 to ${Cart.MAX_QUANTITY}")
             OrderLine(item.id, item.name, requested.quantity, item.price)
         }
+        // Anyone can type anyone's number at checkout, so a number gets only a few prompts per payment window.
+        // Cancelled and paid orders count too: each one sent a prompt, and cancelling must not buy another.
+        // shortcut: scans every order, index them by payer once orders live in a database.
+        val now = clock()
+        val recentPrompts = orders.values.count { it.payer == payer.e164 && (it.payBy ?: 0) > now }
+        if (recentPrompts >= MAX_PROMPTS_PER_NUMBER) {
+            return@withLock invalid("Too many payment requests were sent to this number. Try again in a few minutes")
+        }
+
         val quote = Pricing.quote(lines.fold(Ugx.ZERO) { sum, line -> sum + line.unitPrice * line.quantity })
-        val order = Order(newId(), lines, quote.subtotal, quote.delivery, payer.e164, OrderStatus.AWAITING_PAYMENT, clock())
+        val order = Order(
+            newId(), lines, quote.subtotal, quote.delivery, payer.e164, address.value, OrderStatus.AWAITING_PAYMENT, now,
+            payBy = now + paymentWindowMillis,
+        )
 
         val token = newToken()
         orders[order.id] = order
         tokens[order.id] = token
         checkouts[request.idempotencyKey] = fingerprint to order.id
-        changes.tryEmit(order)
+        live[order.id] = MutableStateFlow(order)
         PlaceResult.Placed(order, token, created = true)
     }
 
     /** Moves an order on. Returns null for an unknown order or a jump [OrderFlow] doesn't allow. */
     suspend fun advance(id: String, to: OrderStatus): Order? = mutex.withLock {
-        val current = orders[id] ?: return@withLock null
+        val current = current(id) ?: return@withLock null
         if (!OrderFlow.canMove(current.status, to)) return@withLock null
-        current.copy(status = to, updatedAt = clock(), version = current.version + 1).also {
-            orders[id] = it
-            changes.tryEmit(it)
-        }
+        store(current, to)
     }
+
+    /** The order as it stands now, with an overdue payment request expired first. Call only under [mutex]. */
+    private fun current(id: String): Order? {
+        val order = orders[id] ?: return null
+        return if (isStale(order)) store(order, OrderStatus.PAYMENT_EXPIRED) else order
+    }
+
+    private fun isStale(order: Order) =
+        order.status == OrderStatus.AWAITING_PAYMENT && clock() - order.updatedAt >= paymentWindowMillis
+
+    private fun store(order: Order, to: OrderStatus): Order =
+        order.copy(status = to, updatedAt = clock(), version = order.version + 1).also {
+            orders[it.id] = it
+            live.getValue(it.id).value = it
+        }
 
     private fun invalid(message: String) = rejected(OrderProblem.Reason.INVALID_ORDER, message)
 
     private fun rejected(reason: OrderProblem.Reason, message: String) = PlaceResult.Rejected(OrderProblem(reason, message))
+
+    companion object {
+        /** MTN advises capping how long a payment request is chased; five minutes covers a slow USSD approval. */
+        const val DEFAULT_PAYMENT_WINDOW_MILLIS = 5 * 60_000L
+
+        /** Room for a retry after a lost reply and a changed cart, and no more. */
+        const val MAX_PROMPTS_PER_NUMBER = 3
+    }
 }
 
 object SampleMenu {

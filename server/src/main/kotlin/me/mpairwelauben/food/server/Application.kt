@@ -22,9 +22,9 @@ import io.ktor.websocket.Frame
 import io.ktor.websocket.close
 import java.util.UUID
 import kotlinx.coroutines.channels.consumeEach
-import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.onSubscription
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import me.mpairwelauben.food.shared.CancelResult
 import me.mpairwelauben.food.shared.FoodJson
 import me.mpairwelauben.food.shared.InMemoryFoodBackend
 import me.mpairwelauben.food.shared.Order
@@ -43,12 +43,27 @@ fun Application.module(
         clock = System::currentTimeMillis,
         newId = { UUID.randomUUID().toString() },
         newToken = { UUID.randomUUID().toString() },
+        paymentWindowMillis = (System.getenv("PAYMENT_WINDOW_SECONDS")?.toLongOrNull() ?: 300) * 1_000,
     ),
     simulateKitchen: Boolean = true,
+    sweepPayments: Boolean = true,
 ) {
     install(ContentNegotiation) { json(FoodJson) }
-    install(WebSockets)
+    install(WebSockets) {
+        // A phone that drops off the network sends no goodbye; pings find the dead socket so it can be freed.
+        pingPeriodMillis = 15_000
+        timeoutMillis = 30_000
+    }
     val kitchen = Kitchen(backend, scope = this)
+    if (sweepPayments) {
+        // Tells live trackers about expired payment requests; reads already expire them lazily.
+        launch {
+            while (true) {
+                delay(30_000)
+                backend.expireStalePayments()
+            }
+        }
+    }
 
     routing {
         get("/health") { call.respondText("ok") }
@@ -74,6 +89,14 @@ fun Application.module(
             }
         }
 
+        post("/orders/{id}/cancel") {
+            when (val result = backend.cancel(call.parameters["id"].orEmpty(), call.bearerToken())) {
+                is CancelResult.Cancelled -> call.respond(result.order)
+                is CancelResult.TooLate -> call.respond(HttpStatusCode.Conflict, result.order)
+                CancelResult.NotFound -> call.respond(HttpStatusCode.NotFound)
+            }
+        }
+
         get("/orders/{id}") {
             val order = backend.order(call.parameters["id"].orEmpty(), call.bearerToken())
             if (order == null) call.respond(HttpStatusCode.NotFound) else call.respond(order)
@@ -82,23 +105,18 @@ fun Application.module(
         webSocket("/orders/{id}/events") {
             val id = call.parameters["id"].orEmpty()
             val token = call.bearerToken()
-            if (backend.order(id, token) == null) {
+            val states = backend.watch(id, token)
+            if (states == null) {
                 close(CloseReason(CloseReason.Codes.CANNOT_ACCEPT, "Unknown order"))
                 return@webSocket
             }
             val forwarding = launch {
-                // Subscribe first, then send the current state, so no update can slip in between. Updates queued
-                // while the current state was read may be older than it, so only newer versions are sent.
-                var lastSent = -1
-                backend.updates
-                    .onSubscription { backend.order(id, token)?.let { emit(it) } }
-                    .filter { it.id == id }
-                    .collect { order ->
-                        if (order.version <= lastSent) return@collect
-                        lastSent = order.version
-                        send(Frame.Text(FoodJson.encodeToString(Order.serializer(), order)))
-                        if (order.status.isFinal) close(CloseReason(CloseReason.Codes.NORMAL, "Order finished"))
-                    }
+                // Starts with the current state, then sends each newer one. A slow socket skips straight to
+                // the latest state instead of falling behind, and the final state is never dropped.
+                states.collect { order ->
+                    send(Frame.Text(FoodJson.encodeToString(Order.serializer(), order)))
+                    if (order.status.isFinal) close(CloseReason(CloseReason.Codes.NORMAL, "Order finished"))
+                }
             }
             incoming.consumeEach { }
             forwarding.cancel()

@@ -19,12 +19,15 @@ class Kitchen(
     fun cook(order: Order) {
         scope.launch {
             delay(stepMillis)
-            // Demo rule: numbers ending in 000 decline the payment prompt, so the failure path can be tried.
+            // Demo rules: numbers ending in 000 decline the payment prompt, and numbers ending in 999 never answer
+            // it, so the failure and expiry paths can be tried.
             if (order.payer.endsWith("000")) {
                 backend.advance(order.id, OrderStatus.PAYMENT_FAILED)
                 return@launch
             }
-            backend.advance(order.id, OrderStatus.PAID)
+            if (order.payer.endsWith("999")) return@launch
+            // A cancelled or expired order refuses PAID; a real backend would refund a payment that lands late.
+            backend.advance(order.id, OrderStatus.PAID) ?: return@launch
             for (status in listOf(OrderStatus.PREPARING, OrderStatus.OUT_FOR_DELIVERY, OrderStatus.DELIVERED)) {
                 delay(stepMillis)
                 backend.advance(order.id, status)

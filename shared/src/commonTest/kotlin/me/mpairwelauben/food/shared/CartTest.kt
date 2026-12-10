@@ -42,4 +42,14 @@ class CartTest {
         assertEquals("UGX 1,250,000", Ugx(1_250_000).format())
         assertEquals("UGX 500", Ugx(500).format())
     }
+
+    @Test
+    fun puttingAnOrderedLineBackAddsToWhatIsThereUpToTheLimit() {
+        val again = CartLine(rolex.id, rolex.name, rolex.price, quantity = 2)
+
+        assertEquals(listOf(again), Cart().addLine(again).lines)
+        assertEquals(3, Cart().add(rolex).addLine(again).quantityOf(rolex.id))
+        assertEquals(rolex.price, Cart().add(rolex).addLine(again.copy(unitPrice = Ugx(1))).lines.single().unitPrice, "today's price stays")
+        assertEquals(Cart.MAX_QUANTITY, Cart().addLine(again.copy(quantity = 19)).addLine(again).quantityOf(rolex.id))
+    }
 }

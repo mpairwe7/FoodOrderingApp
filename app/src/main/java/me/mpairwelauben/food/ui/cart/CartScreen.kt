@@ -4,12 +4,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
@@ -31,19 +33,33 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import me.mpairwelauben.food.R
+import me.mpairwelauben.food.domain.CheckoutProblem
+import me.mpairwelauben.food.shared.Cart
 import me.mpairwelauben.food.shared.CartLine
+import me.mpairwelauben.food.shared.DeliveryAddress
 import me.mpairwelauben.food.shared.Ugx
 import me.mpairwelauben.food.ui.ViewModels
+import me.mpairwelauben.food.ui.readingWidth
+import me.mpairwelauben.food.ui.screenInsets
+import me.mpairwelauben.food.ui.topBarInsets
 
 @Composable
 fun CartRoute(onBack: () -> Unit, onOrderPlaced: (orderId: String, accessToken: String) -> Unit, viewModel: CartViewModel = viewModel(factory = ViewModels.cart)) {
@@ -54,7 +70,9 @@ fun CartRoute(onBack: () -> Unit, onOrderPlaced: (orderId: String, accessToken: 
             viewModel.onOrderOpened()
         }
     }
-    CartScreen(state, onBack, viewModel::increase, viewModel::removeOne, viewModel::onPhoneChange, viewModel::pay)
+    CartScreen(
+        state, onBack, viewModel::increase, viewModel::removeOne, viewModel::onPhoneChange, viewModel::onAddressChange, viewModel::pay,
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -65,6 +83,7 @@ fun CartScreen(
     onIncrease: (String) -> Unit,
     onRemove: (String) -> Unit,
     onPhoneChange: (String) -> Unit,
+    onAddressChange: (String) -> Unit,
     onPay: () -> Unit,
 ) {
     Scaffold(
@@ -76,8 +95,10 @@ fun CartScreen(
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
                     }
                 },
+                windowInsets = topBarInsets,
             )
         },
+        contentWindowInsets = screenInsets,
     ) { padding ->
         if (state.cart.lines.isEmpty() && state.form.placedOrder == null) {
             Column(
@@ -90,17 +111,22 @@ fun CartScreen(
             }
             return@Scaffold
         }
-        LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = padding) {
+        LazyColumn(
+            // The bars are already in the padding, so only the rest of the keyboard's height is added.
+            Modifier.fillMaxSize().consumeWindowInsets(padding).imePadding(),
+            contentPadding = padding,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             items(state.cart.lines, key = { it.itemId }) { line -> CartLineRow(line, onIncrease, onRemove) }
             item {
-                HorizontalDivider()
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                HorizontalDivider(Modifier.readingWidth())
+                Column(Modifier.readingWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     PriceRow(stringResource(R.string.subtotal), state.quote.subtotal)
                     PriceRow(stringResource(R.string.delivery), state.quote.delivery)
                     PriceRow(stringResource(R.string.total), state.quote.total, emphasised = true)
                 }
             }
-            item { CheckoutForm(state, onPhoneChange, onPay) }
+            item { CheckoutForm(state, onPhoneChange, onAddressChange, onPay) }
         }
     }
 }
@@ -110,13 +136,18 @@ private fun CartLineRow(line: CartLine, onIncrease: (String) -> Unit, onRemove: 
     val removeLabel = stringResource(R.string.remove_one, line.name)
     val addLabel = stringResource(R.string.add_one, line.name)
     ListItem(
+        modifier = Modifier.readingWidth(),
         headlineContent = { Text(line.name) },
         supportingContent = { Text("${line.quantity} × ${line.unitPrice.format()}") },
         trailingContent = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { onRemove(line.itemId) }, Modifier.semantics { contentDescription = removeLabel }) { Text("−") }
                 Text("${line.quantity}")
-                TextButton(onClick = { onIncrease(line.itemId) }, Modifier.semantics { contentDescription = addLabel }) { Text("+") }
+                TextButton(
+                    onClick = { onIncrease(line.itemId) },
+                    enabled = line.quantity < Cart.MAX_QUANTITY,
+                    modifier = Modifier.semantics { contentDescription = addLabel },
+                ) { Text("+") }
             }
         },
     )
@@ -132,23 +163,68 @@ private fun PriceRow(label: String, amount: Ugx, emphasised: Boolean = false) {
 }
 
 @Composable
-private fun CheckoutForm(state: CartUiState, onPhoneChange: (String) -> Unit, onPay: () -> Unit) {
-    Column(Modifier.padding(16.dp)) {
+private fun CheckoutForm(state: CartUiState, onPhoneChange: (String) -> Unit, onAddressChange: (String) -> Unit, onPay: () -> Unit) {
+    val error = state.form.error
+    val problem = (error as? CheckoutError.Invalid)?.problem
+    val addressFocus = remember { FocusRequester() }
+    val phoneFocus = remember { FocusRequester() }
+    // Focus goes to the field that needs fixing: it scrolls into view, the keyboard opens, and a screen reader
+    // reads the field with its problem.
+    LaunchedEffect(error) {
+        when (problem) {
+            CheckoutProblem.ADDRESS -> addressFocus.requestFocus()
+            CheckoutProblem.PHONE -> phoneFocus.requestFocus()
+            else -> Unit
+        }
+    }
+    Column(Modifier.readingWidth().padding(16.dp)) {
+        OutlinedTextField(
+            value = state.form.address,
+            onValueChange = onAddressChange,
+            label = { Text(stringResource(R.string.delivery_address)) },
+            supportingText = {
+                FieldHelp(
+                    hint = stringResource(R.string.address_hint, DeliveryAddress.MIN_LENGTH, DeliveryAddress.MAX_LENGTH),
+                    error = error.takeIf { problem == CheckoutProblem.ADDRESS },
+                )
+            },
+            isError = problem == CheckoutProblem.ADDRESS,
+            minLines = 2,
+            maxLines = 3,
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+            modifier = Modifier.fillMaxWidth().focusRequester(addressFocus).semantics { contentType = ContentType.AddressStreet },
+        )
+        Spacer(Modifier.height(8.dp))
         OutlinedTextField(
             value = state.form.phone,
             onValueChange = onPhoneChange,
             label = { Text(stringResource(R.string.mobile_money_number)) },
             placeholder = { Text("0772 123 456") },
-            supportingText = { Text(state.form.error ?: state.network?.label ?: stringResource(R.string.phone_hint)) },
-            isError = state.form.error != null,
+            supportingText = {
+                FieldHelp(
+                    hint = state.network?.label ?: stringResource(R.string.phone_hint),
+                    error = error.takeIf { problem == CheckoutProblem.PHONE },
+                )
+            },
+            isError = problem == CheckoutProblem.PHONE,
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().focusRequester(phoneFocus).semantics { contentType = ContentType.PhoneNumber },
         )
+        if (error != null && problem != CheckoutProblem.ADDRESS && problem != CheckoutProblem.PHONE) {
+            Text(
+                error.text(),
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(top = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
         Spacer(Modifier.height(8.dp))
         Button(onClick = onPay, enabled = state.canPay, modifier = Modifier.fillMaxWidth()) {
             if (state.form.paying) {
                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.sending_payment_request))
             } else {
                 Text(stringResource(R.string.pay_amount, state.quote.total.format()))
             }
@@ -159,4 +235,21 @@ private fun CheckoutForm(state: CartUiState, onPhoneChange: (String) -> Unit, on
             modifier = Modifier.padding(top = 8.dp),
         )
     }
+}
+
+/** The hint under a field, replaced by what is wrong with it. A screen reader hears the problem when it appears. */
+@Composable
+private fun FieldHelp(hint: String, error: CheckoutError?) {
+    if (error == null) Text(hint) else Text(error.text(), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+}
+
+@Composable
+private fun CheckoutError.text(): String = when (this) {
+    is CheckoutError.Invalid -> when (problem) {
+        CheckoutProblem.PHONE -> stringResource(R.string.error_phone)
+        CheckoutProblem.ADDRESS -> stringResource(R.string.error_address, DeliveryAddress.MIN_LENGTH, DeliveryAddress.MAX_LENGTH)
+        CheckoutProblem.EMPTY_CART -> stringResource(R.string.cart_empty)
+    }
+    is CheckoutError.Refused -> message
+    CheckoutError.Unreachable -> stringResource(R.string.error_unreachable)
 }

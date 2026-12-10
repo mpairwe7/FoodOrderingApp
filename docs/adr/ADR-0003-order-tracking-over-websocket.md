@@ -29,6 +29,8 @@ The ViewModel shares the stream with `WhileSubscribed(5_000)`.
 * Good, because the socket closes once the order is finished or the screen is gone, which saves battery and data.
 * Bad, because changes aren't delivered while the app is closed. Push notifications (FCM) would cover that.
 
+[ADR-0007](ADR-0007-tracking-ends-on-refusal-and-detects-dead-connections.md) adds the cases this record left open: a refused socket, a dead connection, and the menu's banner.
+
 ## Confirmation
 
 `ServerTest` checks that a client sees every status from awaiting payment to delivered over the WebSocket.
