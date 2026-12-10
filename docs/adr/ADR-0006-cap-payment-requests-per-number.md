@@ -25,13 +25,13 @@ Chosen option: "A cap on the requests sent to a number in one payment window".
 The server refuses a new order when `MAX_PROMPTS_PER_NUMBER` (3) orders for that number were placed within the payment window (5 minutes by default). It counts every such order, whatever happened to it since.
 A retry with the same idempotency key is answered before the cap is checked, so it still returns its order.
 
-In front of the cap, the server limits `POST /orders` to 30 requests a minute per client address with Ktor's RateLimit plugin. Over the limit it answers 429 with `Retry-After`. Other routes are not limited.
+In front of the cap, the server limits `POST /orders` to 30 requests a minute per client address with Ktor's RateLimit plugin. Over the limit it answers 429 with `Retry-After`. Other routes are not limited. The app then asks the customer to wait a minute and keeps the checkout key, so paying again later can't place a second order.
 
 The client address depends on how requests reach the server, so the operator states it in `TRUSTED_PROXY_HOPS`:
 
-* Unset: the per-address limit is off, and the server says so in one line at startup. Most hosting platforms put a reverse proxy in front of the server, and then every request comes from the proxy's address. A limit on that address would let one client use up every customer's allowance. A wrong edge limit does more harm than none, because the cap on each number already stops a flood of prompts.
-* `0`: clients connect directly, and the key is the address of the connection.
-* `1` or more: that many proxies each append the address they saw to `X-Forwarded-For`. The server uses the entry just before the ones those proxies added (`XForwardedHeaders` with `skipLastProxies(hops - 1)`). Entries before that one were written by the client and can be forged, so they are never used.
+* When it is unset, the per-address limit is off, and the server says so in one line at startup. Most hosting platforms put a reverse proxy in front of the server, and then every request comes from the proxy's address. A limit on that address would let one client use up every customer's allowance. A wrong edge limit does more harm than none, because the cap on each number already stops a flood of prompts.
+* With `0`, clients connect directly, and the key is the address of the connection.
+* With `1` or more, that many proxies each append to `X-Forwarded-For` the address the request came from. The outermost proxy's entry is the client's address, and the server uses it (`XForwardedHeaders` with `skipLastProxies(hops - 1)`). Entries before it were written by the client and can be forged, so they are never used.
 
 An IPv6 address is keyed on its /64 prefix, because one device can use any address in its /64. An IPv4 address is kept whole.
 
@@ -60,3 +60,4 @@ A live run against the Netty server returned HTTP 422 for the fourth request on 
 `ServerTest` covers the edge limit. A direct client gets 429 with `Retry-After`, and the app's client sees HTTP 429. Behind one proxy, two client addresses get separate limits, and a forged first `X-Forwarded-For` entry doesn't give a client a fresh limit. Two addresses in one IPv6 /64 share a limit. With the hops unset, no request is limited. `/menu` is never limited.
 A mutation run confirmed that the forged-entry and IPv6 tests fail when the server trusts the first entry or keys IPv6 on the whole address.
 A live run on Netty sent 31 requests per setting. With the hops unset, none got 429 and the startup line appeared. With one hop, the 31st request from one forwarded address got 429 and `Retry-After: 59`. A forged first entry was still limited and another address was not. `TRUSTED_PROXY_HOPS=one` stopped the server at startup.
+`PlaceOrderUseCaseTest` checks that the app answers a 429 at once, without retrying, and keeps the key, so a later tap returns the order an earlier attempt placed.

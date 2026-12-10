@@ -12,3 +12,4 @@ Each record follows [MADR 4.0](https://adr.github.io/madr/).
 | [ADR-0006](ADR-0006-cap-payment-requests-per-number.md) | A number gets only a few payment requests per payment window | Accepted |
 | [ADR-0007](ADR-0007-tracking-ends-on-refusal-and-detects-dead-connections.md) | Tracking ends when the server refuses the order, and notices dead connections | Accepted |
 | [ADR-0008](ADR-0008-screen-tests-on-the-jvm.md) | Screen tests run on the JVM with Robolectric | Accepted |
+| [ADR-0009](ADR-0009-refusal-codes-and-confirmed-totals.md) | Refusals carry a code, and the server refuses a total the customer didn't see | Accepted |

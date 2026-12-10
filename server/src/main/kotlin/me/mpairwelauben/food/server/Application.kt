@@ -62,7 +62,7 @@ fun Application.module(
     simulateKitchen: Boolean = true,
     sweepPayments: Boolean = true,
     /**
-     * How many proxies in front of the server append to X-Forwarded-For: 0 when clients connect directly. Unknown (null)
+     * How many proxies in front of the server append to X-Forwarded-For, or 0 when clients connect directly. Unknown (null)
      * turns the per-address limit off, because guessing wrong would put every customer in one proxy's bucket.
      */
     trustedProxyHops: Int? = null,

@@ -23,11 +23,11 @@ A modified client could also try to send its own prices.
 Chosen option: "Send an idempotency key per checkout, retry with the same key, and let the server price the order".
 
 * The key is created when a checkout starts and saved in Room, so it survives the app being killed.
-* `PlaceOrderUseCase` retries network failures up to three times with backoff, using the same key.
+* `PlaceOrderUseCase` retries network failures up to three times with backoff, using the same key. A 429 from the server's rate limit is not retried, and the key is kept, so a later tap still returns an order an earlier attempt placed ([ADR-0006](ADR-0006-cap-payment-requests-per-number.md)).
 * The server stores the key with a fingerprint of the request (items, quantities, payer). The same key and fingerprint return the existing order with HTTP 200; a new key creates one with 201.
 * The same key with a different fingerprint is refused with 409. The app starts one fresh checkout by itself.
 * After an order is placed, the phone empties the cart and replaces the key in one database transaction (`FoodDao.finishCheckout`). If that fails, the cart keeps its items and its key, so paying again returns the same order.
-* The request carries item ids and quantities only. The server prices it from its menu and refuses sold-out items, bad quantities and invalid phone numbers with 422.
+* The request carries item ids, quantities and the total the customer saw. The server prices it from its menu and refuses sold-out items, bad quantities, invalid phone numbers and a total that differs from its own with 422 ([ADR-0009](ADR-0009-refusal-codes-and-confirmed-totals.md)). The total is not part of the fingerprint, so a retry of a placed order still returns it.
 
 ### Consequences
 
