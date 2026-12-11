@@ -42,6 +42,7 @@ class PlaceOrderUseCaseTest {
         var calls = 0
 
         override val activeOrder: Flow<ActiveOrder?> = flowOf(null)
+        override val history: Flow<List<SavedOrder>> = flowOf(emptyList())
 
         override suspend fun place(request: PlaceOrderRequest): PlacedOrder {
             calls++

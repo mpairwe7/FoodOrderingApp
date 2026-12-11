@@ -23,6 +23,7 @@ import me.mpairwelauben.food.domain.CheckoutDetails
 import me.mpairwelauben.food.domain.CheckoutProblem
 import me.mpairwelauben.food.domain.OrderRepository
 import me.mpairwelauben.food.domain.PlaceOrderUseCase
+import me.mpairwelauben.food.domain.SavedOrder
 import me.mpairwelauben.food.shared.InMemoryFoodBackend
 import me.mpairwelauben.food.shared.MobileMoneyNetwork
 import me.mpairwelauben.food.shared.Order
@@ -53,6 +54,7 @@ class CartViewModelTest {
 
     private fun ordersOn(backend: InMemoryFoodBackend) = object : OrderRepository {
         override val activeOrder: Flow<ActiveOrder?> = flowOf(null)
+        override val history: Flow<List<SavedOrder>> = flowOf(emptyList())
         override suspend fun place(request: PlaceOrderRequest): PlacedOrder = backend.asRemote().placeOrder(request)
         override fun track(orderId: String, accessToken: String): Flow<Tracking> = emptyFlow()
         override suspend fun cancel(orderId: String, accessToken: String): Order = backend.asRemote().cancelOrder(orderId, accessToken)

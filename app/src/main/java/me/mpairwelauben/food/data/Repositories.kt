@@ -14,6 +14,7 @@ import me.mpairwelauben.food.domain.CheckoutDetails
 import me.mpairwelauben.food.domain.MenuRepository
 import me.mpairwelauben.food.domain.MenuSnapshot
 import me.mpairwelauben.food.domain.OrderRepository
+import me.mpairwelauben.food.domain.SavedOrder
 import me.mpairwelauben.food.shared.Cart
 import me.mpairwelauben.food.shared.CartLine
 import me.mpairwelauben.food.shared.ConnectionState
@@ -24,6 +25,7 @@ import me.mpairwelauben.food.shared.OrderLine
 import me.mpairwelauben.food.shared.PlaceOrderRequest
 import me.mpairwelauben.food.shared.PlacedOrder
 import me.mpairwelauben.food.shared.Tracking
+import me.mpairwelauben.food.shared.Ugx
 
 /** Shows the saved menu at once, then replaces it when a download succeeds. Works offline after one visit. */
 class CachedMenuRepository(
@@ -87,20 +89,29 @@ class RemoteOrderRepository(
      */
     private val unsaved = MutableStateFlow<Map<String, OrderEntity>>(emptyMap())
 
-    /**
-     * Orders the server refused to track since the app started. Their saved copies stay on the phone, because one
-     * may have been paid for and its id is all the customer has to quote. They just stop being offered for reopening.
-     * shortcut: kept in memory, so each app start asks the server once more; store it once migrations are tested (FOOD-14).
-     */
-    private val refused = MutableStateFlow<Set<String>>(emptySet())
+    /** Orders the server refused whose refusal the phone couldn't save. They stay here for as long as the app runs. */
+    private val unsavedRefusals = MutableStateFlow<Set<String>>(emptySet())
 
-    override val activeOrder: Flow<ActiveOrder?> = combine(dao.observeOrders(), unsaved, refused) { saved, notYetSaved, refused ->
+    override val history: Flow<List<SavedOrder>> = combine(dao.observeOrders(), unsaved, unsavedRefusals) { saved, notYetSaved, refusedHere ->
         // A copy the phone couldn't save can be newer than the saved one, and its order newer than any saved order.
         (saved + notYetSaved.values).groupBy { it.id }.values
-            .map { copies -> copies.maxBy { it.version }.copy(placedAt = copies.minOf { it.placedAt }) }
+            .map { copies ->
+                val newest = copies.maxBy { it.version }
+                SavedOrder(
+                    id = newest.id,
+                    accessToken = newest.accessToken,
+                    status = newest.status,
+                    lines = newest.lines,
+                    total = Ugx(newest.total),
+                    placedAt = copies.minOf { it.placedAt },
+                    refused = copies.any { it.refused } || newest.id in refusedHere,
+                )
+            }
             .sortedByDescending { it.placedAt }
-            .firstOrNull { !it.status.isFinal && it.id !in refused }
-            ?.let { ActiveOrder(it.id, it.accessToken, it.status) }
+    }
+
+    override val activeOrder: Flow<ActiveOrder?> = history.map { orders ->
+        orders.firstOrNull { !it.status.isFinal && !it.refused }?.let { ActiveOrder(it.id, it.accessToken, it.status) }
     }
 
     // A failed save must not escape: the caller would take it for a lost reply, retry, and could drop the order.
@@ -110,16 +121,31 @@ class RemoteOrderRepository(
     override fun track(orderId: String, accessToken: String): Flow<Tracking> = tracker(orderId, accessToken).onEach {
         when (it) {
             is Tracking.Update -> save(it.order, accessToken)
-            is Tracking.Connection -> if (it.state == ConnectionState.Refused) refused.update { all -> all + orderId }
+            is Tracking.Connection -> if (it.state == ConnectionState.Refused) saveRefusal(orderId)
         }
     }
 
     override suspend fun cancel(orderId: String, accessToken: String): Order =
         remote.cancelOrder(orderId, accessToken).also { save(it, accessToken) }
 
+    /**
+     * The saved copy stays on the phone, because the order may have been paid for and its id is all the customer has
+     * to quote. It stops being offered for reopening. A refusal that can't be saved is kept in [unsavedRefusals].
+     */
+    private suspend fun saveRefusal(orderId: String) {
+        val saved = try {
+            dao.markRefused(orderId) > 0 // 0 when the order is held only in memory
+        } catch (e: CancellationException) {
+            throw e
+        } catch (ignored: Exception) {
+            false
+        }
+        if (!saved) unsavedRefusals.update { it + orderId }
+    }
+
     /** Saves the server's copy. If that fails, live tracking carries on and the order is kept in [unsaved]. */
     private suspend fun save(order: Order, accessToken: String) {
-        val entity = OrderEntity(order.id, accessToken, order.status, order.total.shillings, order.updatedAt, order.version)
+        val entity = OrderEntity(order.id, accessToken, order.status, order.total.shillings, order.updatedAt, order.version, order.lines)
         // Replies can arrive out of order. A newer copy that couldn't be saved earlier is the one to write now.
         val newest = unsaved.value[order.id]?.takeIf { it.version > entity.version } ?: entity
         try {

@@ -9,6 +9,7 @@ import me.mpairwelauben.food.shared.OrderStatus
 import me.mpairwelauben.food.shared.PlaceOrderRequest
 import me.mpairwelauben.food.shared.PlacedOrder
 import me.mpairwelauben.food.shared.Tracking
+import me.mpairwelauben.food.shared.Ugx
 
 /** The menu as last saved on the phone. [fetchedAt] is null until the first successful download. */
 data class MenuSnapshot(val items: List<MenuItem>, val fetchedAt: Long?)
@@ -18,6 +19,22 @@ data class CheckoutDetails(val phone: String, val address: String)
 
 /** An order placed from this phone that hasn't finished yet. */
 data class ActiveOrder(val id: String, val accessToken: String, val status: OrderStatus)
+
+/** An order placed from this phone, as the phone last saw it. */
+data class SavedOrder(
+    val id: String,
+    val accessToken: String,
+    val status: OrderStatus,
+    /** Empty for an order saved before the phone kept its lines. */
+    val lines: List<OrderLine>,
+    val total: Ugx,
+    val placedAt: Long,
+    /** The server no longer knows this order, so it can't be tracked. */
+    val refused: Boolean,
+) {
+    /** The total less the dishes. Unknown without the lines. */
+    val delivery: Ugx? get() = if (lines.isEmpty()) null else Ugx(total.shillings - lines.sumOf { it.unitPrice.shillings * it.quantity })
+}
 
 interface MenuRepository {
     val menu: Flow<MenuSnapshot>
@@ -51,8 +68,11 @@ interface CartRepository {
 }
 
 interface OrderRepository {
-    /** The newest order from this phone that hasn't reached a final status, if any. */
+    /** The newest order from this phone that hasn't reached a final status and that the server still knows, if any. */
     val activeOrder: Flow<ActiveOrder?>
+
+    /** Every order placed from this phone, newest first. */
+    val history: Flow<List<SavedOrder>>
 
     /** Places the order and keeps it on the phone, so it can be reopened later. */
     suspend fun place(request: PlaceOrderRequest): PlacedOrder

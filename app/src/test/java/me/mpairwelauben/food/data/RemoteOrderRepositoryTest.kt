@@ -3,6 +3,7 @@ package me.mpairwelauben.food.data
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
@@ -147,6 +148,71 @@ class RemoteOrderRepositoryTest {
 
         assertNull(orders.activeOrder.first())
         assertEquals("order-1", dao.order("order-1")?.id, "it may have been paid for, so the id is kept to quote")
+    }
+
+    @Test
+    fun `a refused order stays refused after the app restarts`() = runTest {
+        repository().place(request)
+        repository(listOf(Tracking.Connection(ConnectionState.Refused))).track("order-1", "token-1").toList()
+
+        val afterRestart = repository()
+
+        assertNull(afterRestart.activeOrder.first(), "the menu doesn't offer it again")
+        assertTrue(afterRestart.history.first().single().refused)
+    }
+
+    @Test
+    fun `a refusal the phone couldn't save still holds while the app runs`() = runTest {
+        repository().place(request)
+        dao.failOrderWrites = true
+        val orders = repository(listOf(Tracking.Connection(ConnectionState.Refused)))
+
+        orders.track("order-1", "token-1").toList()
+
+        assertNull(orders.activeOrder.first())
+        assertTrue(orders.history.first().single().refused)
+    }
+
+    @Test
+    fun `a refusal for an order the phone never saved still holds while the app runs`() = runTest {
+        dao.failOrderWrites = true
+        val orders = repository(listOf(Tracking.Connection(ConnectionState.Refused)))
+        orders.place(request)
+        dao.failOrderWrites = false
+
+        orders.track("order-1", "token-1").toList()
+
+        assertNull(orders.activeOrder.first())
+    }
+
+    @Test
+    fun `a placed order keeps its lines and delivery, and a status update doesn't change them`() = runTest {
+        val placed = repository().place(request).order
+        repository(listOf(Tracking.Update(placed.copy(status = OrderStatus.PAID, version = 1)))).track("order-1", "token-1").toList()
+
+        val saved = repository().history.first().single()
+
+        assertEquals(placed.lines, saved.lines, "read back by a new repository, as after a restart")
+        assertEquals(placed.delivery, saved.delivery)
+        assertEquals(placed.total, saved.total)
+        assertEquals(OrderStatus.PAID, saved.status)
+    }
+
+    @Test
+    fun `history lists every order newest first, finished ones included`() = runTest {
+        var now = 0L
+        var placed = 0
+        val backend = InMemoryFoodBackend(clock = { now }, newId = { "order-${++placed}" }, newToken = { "token-1" })
+        val orders = RemoteOrderRepository(backend.asRemote(), dao, tracker = { _, _ -> flowOf() })
+        orders.place(request)
+        orders.cancel("order-1", "token-1")
+
+        now = 60_000
+        orders.place(request.copy(idempotencyKey = "k2"))
+
+        val history = orders.history.first()
+        assertEquals(listOf("order-2", "order-1"), history.map { it.id })
+        assertEquals(OrderStatus.CANCELLED, history.last().status)
     }
 
     @Test
