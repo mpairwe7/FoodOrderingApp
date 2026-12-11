@@ -6,6 +6,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
@@ -240,6 +241,20 @@ class PostgresOrderStoreTest {
             assertEquals(OrderStatus.PREPARING, backend.advance(placed.order.id, OrderStatus.PREPARING)?.status)
         }
         assertEquals(OrderStatus.PREPARING, storedOrders().single().order.status)
+    }
+
+    @Test
+    fun `a row the server can't read stops the start, and the error names the order and nothing in it`() = runBlocking<Unit> {
+        PostgresOrderStore(database).use { it.insert(stored) }
+        DriverManager.getConnection(database.jdbcUrl).use { connection ->
+            connection.createStatement().use { it.execute("""UPDATE orders SET body = jsonb_set(body, '{payBy}', '"soon"')""") }
+        }
+
+        val error = assertFails { storedOrders() }
+
+        val logged = generateSequence(error) { it.cause }.joinToString(" / ") { it.toString() }
+        assertTrue("order-1" in logged, logged)
+        assertFalse("772123456" in logged || "Ntinda" in logged, logged)
     }
 
     @Test

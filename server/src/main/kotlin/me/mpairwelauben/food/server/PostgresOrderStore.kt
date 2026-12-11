@@ -103,7 +103,13 @@ class PostgresOrderStore(settings: DatabaseSettings) : OrderStore, AutoCloseable
     }
 
     private fun ResultSet.storedOrder(): StoredOrder {
-        val order = FoodJson.decodeFromString(Order.serializer(), getString(2))
+        val id = getString(1)
+        val order = try {
+            FoodJson.decodeFromString(Order.serializer(), getString(2))
+        } catch (ignored: IllegalArgumentException) {
+            // The decoder's message quotes the JSON, with the payer's number and address, so it stays out of the logs.
+            throw IllegalStateException("Order $id is stored in a form this server can't read")
+        }
         val tokenHashes = (getArray(3).array as Array<*>).map { it as String }.toSet()
         return StoredOrder(order, tokenHashes, getString(4), getString(5))
     }
