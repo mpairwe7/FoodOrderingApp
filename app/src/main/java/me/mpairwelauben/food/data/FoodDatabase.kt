@@ -11,13 +11,18 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
+import androidx.room.TypeConverter
+import androidx.room.TypeConverters
 import androidx.room.Upsert
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
+import kotlinx.serialization.builtins.ListSerializer
 import me.mpairwelauben.food.shared.Cart
 import me.mpairwelauben.food.shared.CartLine
+import me.mpairwelauben.food.shared.FoodJson
 import me.mpairwelauben.food.shared.MenuItem
+import me.mpairwelauben.food.shared.OrderLine
 import me.mpairwelauben.food.shared.OrderStatus
 import me.mpairwelauben.food.shared.Ugx
 
@@ -53,7 +58,7 @@ data class CheckoutEntity(
     @ColumnInfo(defaultValue = "") val address: String = "",
 )
 
-/** Orders placed from this phone, so one still in progress can be reopened after leaving its screen. */
+/** Orders placed from this phone. One still in progress can be reopened, and every one is listed as a receipt. */
 @Entity(tableName = "orders")
 data class OrderEntity(
     @PrimaryKey val id: String,
@@ -63,7 +68,19 @@ data class OrderEntity(
     val placedAt: Long,
     /** The server's version of [status]. Replies can arrive out of order, so an older one never overwrites a newer one. */
     val version: Int,
+    /** As the server priced them. Empty for an order saved before version 3 of the database. */
+    @ColumnInfo(defaultValue = "[]") val lines: List<OrderLine> = emptyList(),
+    /** The server no longer knows this order. The row stays, because it may have been paid for. */
+    @ColumnInfo(defaultValue = "0") val refused: Boolean = false,
 )
+
+class Converters {
+    @TypeConverter
+    fun linesToJson(lines: List<OrderLine>): String = FoodJson.encodeToString(ListSerializer(OrderLine.serializer()), lines)
+
+    @TypeConverter
+    fun linesFromJson(json: String): List<OrderLine> = FoodJson.decodeFromString(ListSerializer(OrderLine.serializer()), json)
+}
 
 fun MenuItemEntity.toItem() = MenuItem(id, name, description, Ugx(price), category, available)
 fun MenuItem.toEntity(position: Int) = MenuItemEntity(id, name, description, price.shillings, category, available, position)
@@ -115,6 +132,10 @@ abstract class FoodDao {
 
     @Query("SELECT * FROM orders WHERE id = :id")
     abstract suspend fun order(id: String): OrderEntity?
+
+    /** Returns how many rows changed, which is 0 when the order was never saved. */
+    @Query("UPDATE orders SET refused = 1 WHERE id = :id")
+    abstract suspend fun markRefused(id: String): Int
 
     /** Saves the server's copy of an order: adds it if no earlier save succeeded, otherwise moves its status forward. */
     @Transaction
@@ -171,16 +192,25 @@ val MIGRATION_1_2 = object : Migration(1, 2) {
     }
 }
 
+/** Version 3 keeps each order's lines for its receipt, and remembers an order the server refused across restarts. */
+val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `orders` ADD COLUMN `lines` TEXT NOT NULL DEFAULT '[]'")
+        db.execSQL("ALTER TABLE `orders` ADD COLUMN `refused` INTEGER NOT NULL DEFAULT 0")
+    }
+}
+
 @Database(
     entities = [MenuItemEntity::class, MenuMetaEntity::class, CartLineEntity::class, CheckoutEntity::class, OrderEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
+@TypeConverters(Converters::class)
 abstract class FoodDatabase : RoomDatabase() {
     abstract fun food(): FoodDao
 
     companion object {
         fun create(context: Context): FoodDatabase =
-            Room.databaseBuilder(context, FoodDatabase::class.java, "food.db").addMigrations(MIGRATION_1_2).build()
+            Room.databaseBuilder(context, FoodDatabase::class.java, "food.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
     }
 }

@@ -41,4 +41,10 @@ class FakeFoodDao : FoodDao() {
         if (failOrderWrites) throw IOException("disk full")
         orders.value[id]?.takeIf { it.version < version }?.let { orders.value += id to it.copy(status = status, version = version) }
     }
+    override suspend fun markRefused(id: String): Int {
+        if (failOrderWrites) throw IOException("disk full")
+        val order = orders.value[id] ?: return 0
+        orders.value += id to order.copy(refused = true)
+        return 1
+    }
 }
