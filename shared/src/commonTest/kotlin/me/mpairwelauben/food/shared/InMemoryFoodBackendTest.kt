@@ -7,7 +7,13 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 
 class InMemoryFoodBackendTest {
     private var nextId = 0
@@ -368,6 +374,70 @@ class InMemoryFoodBackendTest {
         assertFailsWith<IllegalStateException> { backend.expireStalePayments() }
 
         assertEquals(OrderStatus.PAYMENT_EXPIRED, store.saved.getValue(other.id).order.status)
+    }
+
+    @Test
+    fun aSweepLetsOtherRequestsInBetweenTheOrdersItExpires() = runTest {
+        val writes = mutableMapOf<String, CompletableDeferred<Unit>>()
+        val backend = backendOn(object : OrderStore by OrderStore.None {
+            override suspend fun update(order: Order) = writes.getOrPut(order.id) { CompletableDeferred() }.await()
+        })
+        val first = assertIs<PlaceResult.Placed>(backend.place(request(key = "k1"))).order
+        val second = assertIs<PlaceResult.Placed>(backend.place(request(key = "k2"))).order
+        now += window
+        val other = assertIs<PlaceResult.Placed>(backend.place(request(key = "k3")))
+
+        val sweep = async { backend.expireStalePayments() }
+        runCurrent()
+        val read = async { backend.order(other.order.id, other.accessToken) }
+        runCurrent()
+        writes.getValue(first.id).complete(Unit)
+        runCurrent()
+
+        assertTrue(read.isCompleted, "the read waited for the whole sweep")
+        writes.getValue(second.id).complete(Unit)
+        assertEquals(listOf(first.id, second.id), sweep.await().map { it.id })
+    }
+
+    @Test
+    fun aCancelledSweepStopsBeforeTheNextOrder() = runTest {
+        val write = CompletableDeferred<Unit>()
+        val written = mutableListOf<String>()
+        val backend = backendOn(object : OrderStore by OrderStore.None {
+            // As in PostgresOrderStore, a write that started finishes even when its caller is cancelled.
+            override suspend fun update(order: Order) {
+                written += order.id
+                withContext(NonCancellable) { write.await() }
+            }
+        })
+        val first = assertIs<PlaceResult.Placed>(backend.place(request(key = "k1"))).order
+        backend.place(request(key = "k2"))
+        now += window
+
+        val sweep = launch { backend.expireStalePayments() }
+        runCurrent()
+        sweep.cancel()
+        write.complete(Unit)
+        sweep.join()
+
+        assertEquals(listOf(first.id), written)
+    }
+
+    @Test
+    fun aSweepReturnsOnlyTheOrdersThatEndUpExpired() = runTest {
+        val store = FlakyStore()
+        val backend = backendOn(store)
+        val paid = assertIs<PlaceResult.Placed>(backend.place(request(key = "k1"))).order
+        val unpaid = assertIs<PlaceResult.Placed>(backend.place(request(key = "k2"))).order
+        store.afterNextSave = { store.down = true; error("reply lost") }
+        assertFailsWith<IllegalStateException> { backend.advance(paid.id, OrderStatus.PAID) }
+        store.down = false
+        now += window
+
+        val expired = backend.expireStalePayments()
+
+        assertEquals(listOf(unpaid.id), expired.map { it.id }, "the store shows the first order was paid")
+        assertEquals(OrderStatus.PAID, store.saved.getValue(paid.id).order.status)
     }
 
     private class FlakyStore : OrderStore {

@@ -1,6 +1,8 @@
 package me.mpairwelauben.food.shared
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -85,14 +87,19 @@ class InMemoryFoodBackend(
     }
 
     /**
-     * Expires every payment request older than the window. Returns the orders it expired. An order the store can't
-     * expire doesn't stop the others; the first such failure is thrown once all were tried.
+     * Expires every payment request older than the window. It locks for one order at a time, so other requests get in
+     * between, and a database that fails every write doesn't hold them up for the whole sweep. Returns the orders that end
+     * up expired, which leaves out one the store shows was paid. An order the store can't expire doesn't stop the others;
+     * the first such failure is thrown once all were tried.
      */
-    suspend fun expireStalePayments(): List<Order> = mutex.withLock {
+    suspend fun expireStalePayments(): List<Order> {
+        val stale = mutex.withLock { orders.values.filter(::isStale).map { it.id } }
         var failure: Exception? = null
-        val expired = orders.keys.toList().mapNotNull { id ->
+        val expired = stale.mapNotNull { id ->
+            // A store call doesn't stop when its caller is cancelled, so a cancelled sweep stops here instead.
+            currentCoroutineContext().ensureActive()
             try {
-                orders.getValue(id).takeIf { isStale(it) }?.let { current(id) }
+                mutex.withLock { current(id) }?.takeIf { it.status == OrderStatus.PAYMENT_EXPIRED }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -101,7 +108,7 @@ class InMemoryFoodBackend(
             }
         }
         failure?.let { throw it }
-        expired
+        return expired
     }
 
     /** Cancels an order whose payment hasn't been approved yet. */
