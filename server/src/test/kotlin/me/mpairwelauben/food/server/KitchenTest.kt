@@ -26,7 +26,8 @@ class KitchenTest {
     private val store = object : OrderStore by OrderStore.None {
         override suspend fun update(order: Order) {
             writes++
-            check(failures-- <= 0) { "database blip" }
+            // A Postgres error's detail can quote the row it refused, as this one does.
+            if (failures-- > 0) throw java.sql.SQLException("Failing row contains (+256772123456, Plot 12, Ntinda)", "23514")
         }
     }
     private val backend = InMemoryFoodBackend(clock = { 0 }, newId = { "order-1" }, newToken = { "token-1" }, hashToken = ::sha256Hex, store = store)
@@ -61,7 +62,7 @@ class KitchenTest {
         assertEquals(OrderStatus.DELIVERED, backend.order(placed.order.id, placed.accessToken)?.status)
         val warning = logged.list.single { it.level == Level.WARN }
         val line = warning.formattedMessage + " " + warning.throwableProxy?.message
-        assertTrue(placed.order.id in line && "PAID" in line, line)
+        assertTrue(placed.order.id in line && "PAID" in line && "23514" in line, line)
         assertTrue("772123456" !in line && "Ntinda" !in line, line)
     }
 

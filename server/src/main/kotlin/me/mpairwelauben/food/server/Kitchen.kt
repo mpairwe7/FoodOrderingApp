@@ -56,7 +56,7 @@ class Kitchen(
                 throw e
             } catch (e: Exception) {
                 // The order holds the customer's number and address, so the log names only its id.
-                log.warn("Order {} couldn't move to {}, so the kitchen tries again in {} ms", id, to, stepMillis, e)
+                log.warn("Order {} couldn't move to {}, so the kitchen tries again in {} ms: {}", id, to, stepMillis, e.withoutDetails())
                 delay(stepMillis)
             }
         }

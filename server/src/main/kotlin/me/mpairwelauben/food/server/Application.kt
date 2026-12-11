@@ -118,7 +118,7 @@ fun Application.module(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    log.warn("Couldn't expire stale payment requests", e)
+                    log.warn("Couldn't expire stale payment requests: {}", e.withoutDetails())
                 }
             }
         }
@@ -249,3 +249,10 @@ internal fun sha256Hex(token: String): String = HexFormat.of().formatHex(Message
 /** The token from `Authorization: Bearer <token>`, or null. */
 private fun ApplicationCall.bearerToken(): String? =
     request.headers[HttpHeaders.Authorization]?.removePrefix("Bearer ")?.trim()?.takeIf { it.isNotEmpty() }
+
+/**
+ * Names a failure without its message. A Postgres error's detail can quote a whole row, with the payer's number and
+ * the delivery address, so only the type and SQL state reach the log.
+ */
+internal fun Throwable.withoutDetails(): String =
+    this::class.simpleName + ((this as? java.sql.SQLException)?.sqlState?.let { " (SQL state $it)" } ?: "")
