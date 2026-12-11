@@ -57,6 +57,7 @@ class InMemoryFoodBackend(
     private val tokenHashes = mutableMapOf<String, MutableSet<String>>() // order id -> hashes of the tokens issued for it
     private val checkouts = mutableMapOf<String, Pair<String, String>>() // key hash -> (request fingerprint, order id)
     private val live = mutableMapOf<String, MutableStateFlow<Order>>() // order id -> its latest state
+    private val maybePlaced = mutableSetOf<String>() // key hashes of checkouts whose insert may have landed unseen
 
     init {
         require(store == OrderStore.None || hashToken("x") != "x") { "A backend with a store needs a hashToken that hashes" }
@@ -129,6 +130,11 @@ class InMemoryFoodBackend(
             "|" + (MobileMoneyNumber.parse(request.payerPhone)?.e164 ?: request.payerPhone) +
             "|" + (address?.value ?: request.deliveryAddress)
 
+        // Asked before any check below, which could otherwise refuse a checkout that already sent its payment prompt.
+        if (keyHash !in checkouts && keyHash in maybePlaced) {
+            store.findByCheckout(keyHash)?.let(::remember)
+            maybePlaced -= keyHash
+        }
         if (keyHash in checkouts) return@withLock replay(keyHash, fingerprint)
 
         val payer = MobileMoneyNumber.parse(request.payerPhone)
@@ -178,8 +184,11 @@ class InMemoryFoodBackend(
             throw e
         } catch (e: Exception) {
             // This insert, or an earlier one for the key whose reply was lost, may have landed.
-            val saved = store.findByCheckout(keyHash) ?: throw e
-            if (saved != stored) {
+            maybePlaced += keyHash
+            val saved = lookUpAfter(e) { store.findByCheckout(keyHash) }
+            maybePlaced -= keyHash
+            if (saved == null) throw e
+            if (saved.order.id != order.id) {
                 remember(saved)
                 return@withLock replay(keyHash, fingerprint)
             }
@@ -233,13 +242,23 @@ class InMemoryFoodBackend(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            val saved = store.find(order.id)?.takeIf { it.order.version >= moved.version } ?: throw e
+            val saved = lookUpAfter(e) { store.find(order.id) }?.takeIf { it.order.version >= moved.version } ?: throw e
             remember(saved)
             return saved.order
         }
         orders[moved.id] = moved
         live.getValue(moved.id).value = moved
         return moved
+    }
+
+    /** Runs a [lookup] made after [failure]. If the lookup fails too, [failure] is thrown with the lookup's error attached. */
+    private suspend fun <T> lookUpAfter(failure: Exception, lookup: suspend () -> T): T = try {
+        lookup()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        failure.addSuppressed(e)
+        throw failure
     }
 
     private fun remember(stored: StoredOrder) {

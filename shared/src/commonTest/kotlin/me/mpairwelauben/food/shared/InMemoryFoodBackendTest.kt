@@ -265,9 +265,9 @@ class InMemoryFoodBackendTest {
 
     private fun hash(token: String) = "hash-of-$token"
 
-    private fun backendOn(store: OrderStore) = InMemoryFoodBackend(
+    private fun backendOn(store: OrderStore, pricing: (Ugx) -> PriceQuote = Pricing::quote) = InMemoryFoodBackend(
         clock = { now }, newId = { "order-${++nextId}" }, newToken = { "token-${++nextToken}" }, hashToken = ::hash,
-        paymentWindowMillis = window, store = store,
+        paymentWindowMillis = window, store = store, pricing = pricing,
     )
 
     @Test
@@ -337,6 +337,56 @@ class InMemoryFoodBackendTest {
         assertEquals(2, store.saved.size, "no second order for either checkout")
         assertEquals(retry.order, backend.order(retry.order.id, retry.accessToken))
         assertEquals(OrderStatus.PAID, backend.advance(retry.order.id, OrderStatus.PAID)?.status)
+    }
+
+    @Test
+    fun aCheckoutThatMayHaveBeenSavedIsLookedUpBeforeAnythingCouldRefuseIt() = runTest {
+        val store = FlakyStore()
+        var delivery = Ugx(1_000)
+        val backend = backendOn(store, pricing = { PriceQuote(it, delivery) })
+        val checkout = request(expectedTotal = Ugx(9_000))
+        store.afterNextSave = { store.down = true; error("reply lost") }
+        assertFailsWith<IllegalStateException> { backend.place(checkout) }
+        delivery = Ugx(2_000)
+
+        assertFailsWith<IllegalStateException>("the store can't say yet whether the order exists") { backend.place(checkout) }
+        store.down = false
+        val retry = assertIs<PlaceResult.Placed>(backend.place(checkout))
+
+        assertFalse(retry.created)
+        assertEquals(store.saved.values.single().order, retry.order)
+    }
+
+    @Test
+    fun aLookupThatFailsAfterAFailedWriteKeepsTheWritesError() = runTest {
+        val store = FlakyStore()
+        val backend = backendOn(store)
+        val placed = assertIs<PlaceResult.Placed>(backend.place(request(key = "k1")))
+
+        for (write in listOf<suspend () -> Unit>({ backend.place(request(key = "k2")) }, { backend.advance(placed.order.id, OrderStatus.PAID) })) {
+            store.afterNextSave = { store.down = true; error("reply lost") }
+            val error = assertFailsWith<IllegalStateException> { write() }
+            store.down = false
+
+            assertEquals("reply lost", error.message)
+            assertEquals(listOf("store is down"), error.suppressedExceptions.map { it.message })
+        }
+    }
+
+    @Test
+    fun aCallThatFindsItsOwnOrderIsPlacedHoweverTheStoreReadsItBack() = runTest {
+        val store = FlakyStore()
+        val backend = backendOn(object : OrderStore by store {
+            override suspend fun findByCheckout(keyHash: String) =
+                store.findByCheckout(keyHash)?.let { it.copy(order = it.order.copy(updatedAt = it.order.updatedAt / 1_000 * 1_000)) }
+        })
+        now = 1_234
+        store.afterNextSave = { error("reply lost") }
+
+        val placed = assertIs<PlaceResult.Placed>(backend.place(request()))
+
+        assertTrue(placed.created)
+        assertEquals(setOf(hash(placed.accessToken)), store.saved.values.single().tokenHashes, "no token for a retry")
     }
 
     @Test
