@@ -22,6 +22,8 @@ class PostgresOrderStore(
     settings: DatabaseSettings,
     socketTimeout: Duration = 30.seconds,
     connectionTimeout: Duration = 5.seconds,
+    /** Below [socketTimeout], so that Postgres ends a statement stuck on a lock before the store stops waiting for it. */
+    statementTimeout: Duration = 20.seconds,
 ) : OrderStore, AutoCloseable {
     private val pool = HikariDataSource(
         HikariConfig().apply {
@@ -38,6 +40,8 @@ class PostgresOrderStore(
             // pgJDBC waits forever for a reply by default, and a call that never returns holds the backend's only lock.
             addDataSourceProperty("socketTimeout", socketTimeout.inWholeSeconds.toString())
             addDataSourceProperty("tcpKeepAlive", "true")
+            // A statement the store stopped waiting for could otherwise still commit, unseen by memory.
+            connectionInitSql = "SET statement_timeout = ${statementTimeout.inWholeMilliseconds}"
         },
     )
 
@@ -129,8 +133,9 @@ class PostgresOrderStore(
     }
 
     // A statement that started runs to the end and its result reaches the caller, even if the caller was cancelled
-    // meanwhile, so memory never misses a change the database made. NonCancellable goes outside the switch to IO, because
-    // withContext(Dispatchers.IO + NonCancellable) would still drop the result on the way back to a cancelled caller.
+    // meanwhile, so cancelling a request doesn't leave memory behind the database. NonCancellable goes outside the switch
+    // to IO, because withContext(Dispatchers.IO + NonCancellable) would still drop the result on the way back to a
+    // cancelled caller.
     private suspend fun <T> withConnection(block: (Connection) -> T): T =
         withContext(NonCancellable) { withContext(Dispatchers.IO) { pool.connection.use(block) } }
 }

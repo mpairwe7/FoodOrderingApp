@@ -202,6 +202,20 @@ class PostgresOrderStoreTest {
     }
 
     @Test
+    fun `the database cancels a statement stuck on a lock, so it can't land after the store stopped waiting`() = runBlocking<Unit> {
+        PostgresOrderStore(database, socketTimeout = 3.seconds, statementTimeout = 1.seconds).use { store ->
+            store.insert(stored)
+            database.withRowsLocked { release ->
+                assertFailsWith<SQLException> { store.update(order.copy(status = OrderStatus.PAID, version = 1)) }
+                release()
+            }
+        }
+
+        // A statement still waiting holds its place in the row's lock queue, so this read would see it commit first.
+        assertEquals(0, database.sql("SELECT version FROM orders FOR UPDATE") { it.next(); it.getInt(1) })
+    }
+
+    @Test
     fun `a status change whose caller is cancelled while it runs still reaches memory`() = runBlocking<Unit> {
         afterStart { backend ->
             val placed = backend.placed()
