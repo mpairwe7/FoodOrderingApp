@@ -1,5 +1,6 @@
 package me.mpairwelauben.food.server
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -15,7 +16,7 @@ import me.mpairwelauben.food.shared.OrderStatus
 class Kitchen(
     private val backend: InMemoryFoodBackend,
     private val scope: CoroutineScope,
-    private val stepMillis: Long = 4_000,
+    private val stepMillis: Long,
 ) {
     /** Takes the order along the happy path from its current status, so an order restored after a restart carries on. */
     fun cook(order: Order) {
@@ -26,13 +27,26 @@ class Kitchen(
                     // Demo rules: numbers ending in 000 decline the payment prompt, and numbers ending in 999 never answer
                     // it, so the failure and expiry paths can be tried.
                     if (order.payer.endsWith("000")) {
-                        backend.advance(order.id, OrderStatus.PAYMENT_FAILED)
+                        advance(order.id, OrderStatus.PAYMENT_FAILED)
                         return@launch
                     }
                     if (order.payer.endsWith("999")) return@launch
                 }
                 // A cancelled or expired order refuses PAID; a real backend would refund a payment that lands late.
-                backend.advance(order.id, status) ?: return@launch
+                advance(order.id, status) ?: return@launch
+            }
+        }
+    }
+
+    /** Tries the step again until the store takes it, so a database blip doesn't strand the order. */
+    private suspend fun advance(id: String, to: OrderStatus): Order? {
+        while (true) {
+            try {
+                return backend.advance(id, to)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                delay(stepMillis)
             }
         }
     }

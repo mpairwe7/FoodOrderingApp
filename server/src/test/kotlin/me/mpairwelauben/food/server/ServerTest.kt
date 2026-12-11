@@ -20,12 +20,14 @@ import java.net.Socket
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -44,6 +46,7 @@ import me.mpairwelauben.food.shared.OrderStatus
 import me.mpairwelauben.food.shared.OrderStore
 import me.mpairwelauben.food.shared.OrderTracker
 import me.mpairwelauben.food.shared.PlaceOrderRequest
+import me.mpairwelauben.food.shared.PlaceResult
 import me.mpairwelauben.food.shared.PlacedOrder
 import me.mpairwelauben.food.shared.PriceQuote
 import me.mpairwelauben.food.shared.RequestedLine
@@ -248,6 +251,27 @@ class ServerTest {
         }
         PostgresOrderStore(database).use { store ->
             testApplication { assertEquals(placed.order, api(backendOn(store).also { it.restore() }).order(placed.order.id, placed.accessToken)) }
+        }
+    }
+
+    @Test
+    fun `the demo kitchen carries an order restored at startup on to delivery`() {
+        val database = TestPostgres.newDatabase()
+        val backendOn = { store: PostgresOrderStore ->
+            InMemoryFoodBackend(clock = System::currentTimeMillis, newId = { "order-${++nextId}" }, newToken = { "token-${++nextToken}" }, hashToken = ::sha256Hex, store = store)
+        }
+        val placed = PostgresOrderStore(database).use { store -> runBlocking { assertIs<PlaceResult.Placed>(backendOn(store).place(request)) } }
+
+        PostgresOrderStore(database).use { store ->
+            val backend = backendOn(store)
+            val restored = runBlocking { backend.restore() }
+            testApplication {
+                application { module(backend, sweepPayments = false, restored = restored, kitchenStepMillis = 10) }
+                startApplication()
+                withTimeout(10_000) {
+                    while (backend.order(placed.order.id, placed.accessToken)?.status != OrderStatus.DELIVERED) delay(10)
+                }
+            }
         }
     }
 

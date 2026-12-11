@@ -83,6 +83,7 @@ fun Application.module(
     ordersPerMinute: Int = 30,
     /** Orders loaded at startup. The demo kitchen carries on with the ones that aren't finished. */
     restored: List<Order> = emptyList(),
+    kitchenStepMillis: Long = 4_000,
 ) {
     install(ContentNegotiation) { json(FoodJson) }
     if (trustedProxyHops == null) {
@@ -101,7 +102,7 @@ fun Application.module(
         pingPeriodMillis = 15_000
         timeoutMillis = 30_000
     }
-    val kitchen = Kitchen(backend, scope = this)
+    val kitchen = Kitchen(backend, scope = this, stepMillis = kitchenStepMillis)
     if (simulateKitchen) restored.forEach(kitchen::cook)
     if (sweepPayments) {
         // Tells live trackers about expired payment requests; reads already expire them lazily.
