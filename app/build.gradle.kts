@@ -20,6 +20,11 @@ android {
         // 10.0.2.2 is the host machine as seen from the Android emulator. Override with -PfoodApiUrl=https://…
         val apiUrl = providers.gradleProperty("foodApiUrl").getOrElse("http://10.0.2.2:8080")
         buildConfigField("String", "API_BASE_URL", "\"$apiUrl\"")
+
+        // The number customers call about an order. Empty hides the call button. Set with -ProstaurantPhone=+256…
+        val restaurantPhone = providers.gradleProperty("restaurantPhone").getOrElse("")
+        require(restaurantPhone.matches(Regex("[+0-9 ()-]*"))) { "restaurantPhone may hold only digits, spaces, +, -, ( and )" }
+        buildConfigField("String", "RESTAURANT_PHONE", "\"$restaurantPhone\"")
     }
 
     buildTypes {

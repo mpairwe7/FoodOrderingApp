@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import java.util.Date
+import me.mpairwelauben.food.BuildConfig
 import me.mpairwelauben.food.R
 import me.mpairwelauben.food.shared.ConnectionState
 import me.mpairwelauben.food.shared.Order
@@ -54,6 +55,7 @@ import me.mpairwelauben.food.shared.OrderFlow
 import me.mpairwelauben.food.shared.OrderLine
 import me.mpairwelauben.food.shared.OrderStatus
 import me.mpairwelauben.food.shared.Ugx
+import me.mpairwelauben.food.ui.CallRestaurantButton
 import me.mpairwelauben.food.ui.ViewModels
 import me.mpairwelauben.food.ui.headline
 import me.mpairwelauben.food.ui.readingWidth
@@ -64,12 +66,12 @@ import me.mpairwelauben.food.ui.topBarInsets
 @Composable
 fun OrderRoute(onBackToMenu: () -> Unit, onOpenCart: () -> Unit, viewModel: OrderViewModel = viewModel(factory = ViewModels.order)) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    OrderScreen(state, onBackToMenu, viewModel::cancel, onOrderAgain = { viewModel.orderAgain(then = onOpenCart) })
+    OrderScreen(state, BuildConfig.RESTAURANT_PHONE, onBackToMenu, viewModel::cancel, onOrderAgain = { viewModel.orderAgain(then = onOpenCart) })
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun OrderScreen(state: OrderUiState, onBackToMenu: () -> Unit, onCancel: () -> Unit, onOrderAgain: () -> Unit) {
+fun OrderScreen(state: OrderUiState, restaurantPhone: String, onBackToMenu: () -> Unit, onCancel: () -> Unit, onOrderAgain: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
@@ -92,6 +94,7 @@ fun OrderScreen(state: OrderUiState, onBackToMenu: () -> Unit, onCancel: () -> U
                     state.connection == ConnectionState.Refused -> {
                         Text(stringResource(R.string.order_not_found), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                         Text(stringResource(R.string.order_reference, state.reference), style = MaterialTheme.typography.titleMedium)
+                        CallRestaurantButton(restaurantPhone, Modifier.fillMaxWidth())
                         Button(onClick = onBackToMenu, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.back_to_menu)) }
                     }
                     order != null -> OrderDetails(order, state, onBackToMenu, onCancel, onOrderAgain)
@@ -214,6 +217,7 @@ private fun OrderScreenPreview() {
                 ),
                 connection = ConnectionState.Live,
             ),
+            restaurantPhone = "",
             onBackToMenu = {},
             onCancel = {},
             onOrderAgain = {},

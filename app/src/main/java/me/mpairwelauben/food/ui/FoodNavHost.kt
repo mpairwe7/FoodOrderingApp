@@ -6,6 +6,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import kotlinx.serialization.Serializable
 import me.mpairwelauben.food.ui.cart.CartRoute
+import me.mpairwelauben.food.ui.history.HistoryRoute
 import me.mpairwelauben.food.ui.menu.MenuRoute
 import me.mpairwelauben.food.ui.order.OrderRoute
 
@@ -19,6 +20,9 @@ sealed interface Destination {
 
     @Serializable
     data class Order(val orderId: String, val accessToken: String) : Destination
+
+    @Serializable
+    data object Orders : Destination
 }
 
 @Composable
@@ -28,6 +32,13 @@ fun FoodNavHost() {
         composable<Destination.Menu> {
             MenuRoute(
                 onOpenCart = { nav.navigate(Destination.Cart) },
+                onTrackOrder = { id, token -> nav.navigate(Destination.Order(id, token)) },
+                onOpenOrders = { nav.navigate(Destination.Orders) },
+            )
+        }
+        composable<Destination.Orders> {
+            HistoryRoute(
+                onBack = { nav.popBackStack() },
                 onTrackOrder = { id, token -> nav.navigate(Destination.Order(id, token)) },
             )
         }

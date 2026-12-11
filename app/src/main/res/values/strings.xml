@@ -71,4 +71,11 @@
     <string name="tracking_live">Live updates</string>
     <string name="tracking_connecting">Connecting…</string>
     <string name="tracking_offline">Offline · retrying in %1$ds</string>
+    <string name="your_orders">Your orders</string>
+    <string name="no_orders_yet">Orders you place on this phone appear here.</string>
+    <string name="placed_at">Placed %1$s</string>
+    <string name="order_refused_receipt">The restaurant can\'t find this order. Quote this reference if money left your account.</string>
+    <string name="lines_not_kept">The items in this order weren\'t kept on this phone.</string>
+    <string name="track_order_named">Track order %1$s</string>
+    <string name="call_restaurant">Call the restaurant on %1$s</string>
 </resources>

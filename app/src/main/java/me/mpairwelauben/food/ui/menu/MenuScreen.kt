@@ -1,6 +1,5 @@
 package me.mpairwelauben.food.ui.menu
 
-import android.text.format.DateUtils
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +15,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -34,7 +34,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -57,16 +56,18 @@ import me.mpairwelauben.food.ui.ViewModels
 import me.mpairwelauben.food.ui.headline
 import me.mpairwelauben.food.ui.screenInsets
 import me.mpairwelauben.food.ui.theme.FoodTheme
+import me.mpairwelauben.food.ui.timeWithDate
 import me.mpairwelauben.food.ui.topBarInsets
 
 @Composable
 fun MenuRoute(
     onOpenCart: () -> Unit,
     onTrackOrder: (orderId: String, accessToken: String) -> Unit,
+    onOpenOrders: () -> Unit,
     viewModel: MenuViewModel = viewModel(factory = ViewModels.menu),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    MenuScreen(state, viewModel::add, viewModel::removeOne, viewModel::refresh, onOpenCart, onTrackOrder)
+    MenuScreen(state, viewModel::add, viewModel::removeOne, viewModel::refresh, onOpenCart, onTrackOrder, onOpenOrders)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -78,6 +79,7 @@ fun MenuScreen(
     onRefresh: () -> Unit,
     onOpenCart: () -> Unit,
     onTrackOrder: (orderId: String, accessToken: String) -> Unit,
+    onOpenOrders: () -> Unit,
 ) {
     Scaffold(
         topBar = {
@@ -88,6 +90,9 @@ fun MenuScreen(
                 TopAppBar(
                     title = { Text(stringResource(R.string.restaurant_name), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     actions = {
+                        IconButton(onClick = onOpenOrders) {
+                            Icon(Icons.AutoMirrored.Outlined.List, contentDescription = stringResource(R.string.your_orders))
+                        }
                         IconButton(onClick = onRefresh) {
                             Icon(Icons.Outlined.Refresh, contentDescription = stringResource(R.string.refresh_menu))
                         }
@@ -162,12 +167,7 @@ private fun ActiveOrderBanner(active: ActiveOrder, onTrackOrder: (String, String
 private fun MenuStatus(state: MenuUiState, modifier: Modifier = Modifier) {
     val text = when {
         state.refreshing -> stringResource(R.string.menu_updating)
-        state.offline && state.fetchedAt != null -> {
-            // A copy saved on another day says which day, so old prices aren't taken for this morning's.
-            val day = if (DateUtils.isToday(state.fetchedAt)) 0 else DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH
-            val savedAt = DateUtils.formatDateTime(LocalContext.current, state.fetchedAt, DateUtils.FORMAT_SHOW_TIME or day)
-            stringResource(R.string.menu_offline_saved, savedAt)
-        }
+        state.offline && state.fetchedAt != null -> stringResource(R.string.menu_offline_saved, timeWithDate(state.fetchedAt))
         state.offline -> stringResource(R.string.menu_offline)
         else -> stringResource(R.string.menu_fresh)
     }
@@ -259,7 +259,7 @@ private fun MenuScreenPreview() {
                 refreshing = false,
                 offline = true,
             ),
-            onAdd = {}, onRemove = {}, onRefresh = {}, onOpenCart = {}, onTrackOrder = { _, _ -> },
+            onAdd = {}, onRemove = {}, onRefresh = {}, onOpenCart = {}, onTrackOrder = { _, _ -> }, onOpenOrders = {},
         )
     }
 }

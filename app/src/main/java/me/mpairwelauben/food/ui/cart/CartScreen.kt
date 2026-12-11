@@ -56,7 +56,7 @@ import me.mpairwelauben.food.shared.Cart
 import me.mpairwelauben.food.shared.CartLine
 import me.mpairwelauben.food.shared.DeliveryAddress
 import me.mpairwelauben.food.shared.OrderProblem
-import me.mpairwelauben.food.shared.Ugx
+import me.mpairwelauben.food.ui.PriceRow
 import me.mpairwelauben.food.ui.ViewModels
 import me.mpairwelauben.food.ui.readingWidth
 import me.mpairwelauben.food.ui.screenInsets
@@ -152,15 +152,6 @@ private fun CartLineRow(line: CartLine, onIncrease: (String) -> Unit, onRemove: 
             }
         },
     )
-}
-
-@Composable
-private fun PriceRow(label: String, amount: Ugx, emphasised: Boolean = false) {
-    val style = if (emphasised) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, style = style)
-        Text(if (amount == Ugx.ZERO) stringResource(R.string.free) else amount.format(), style = style)
-    }
 }
 
 @Composable

@@ -1,5 +1,6 @@
 package me.mpairwelauben.food.ui
 
+import android.content.Intent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
@@ -26,6 +27,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.text.TextLayoutResult
@@ -49,10 +51,12 @@ import me.mpairwelauben.food.shared.Pricing
 import me.mpairwelauben.food.shared.SampleMenu
 import me.mpairwelauben.food.shared.Ugx
 import me.mpairwelauben.food.domain.CheckoutProblem
+import me.mpairwelauben.food.domain.SavedOrder
 import me.mpairwelauben.food.ui.cart.CartScreen
 import me.mpairwelauben.food.ui.cart.CheckoutError
 import me.mpairwelauben.food.ui.cart.CartUiState
 import me.mpairwelauben.food.ui.cart.CheckoutForm
+import me.mpairwelauben.food.ui.history.HistoryScreen
 import me.mpairwelauben.food.ui.menu.MenuScreen
 import me.mpairwelauben.food.ui.menu.MenuUiState
 import me.mpairwelauben.food.ui.order.OrderScreen
@@ -62,6 +66,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -72,6 +78,8 @@ private const val TABLET = "w1000dp-h700dp"
 
 /** Android lets people raise text to 200%; nothing they need may be cut off or pushed away at that size. */
 private const val LARGEST_FONT = 2f
+
+private const val RESTAURANT_PHONE = "+256 772 000 111"
 
 /**
  * Renders the three screens on the JVM and checks what a person with a small phone, a tablet, large text or
@@ -103,7 +111,7 @@ class ScreensTest {
         }
     }
 
-    private fun showMenu(cart: Cart = Cart(), fontScale: Float = 1f) = show(fontScale) {
+    private fun showMenu(cart: Cart = Cart(), fontScale: Float = 1f, onOpenOrders: () -> Unit = {}) = show(fontScale) {
         MenuScreen(
             state = MenuUiState(
                 sections = SampleMenu.items.groupBy { it.category }.toList(),
@@ -111,7 +119,7 @@ class ScreensTest {
                 fetchedAt = 0,
                 refreshing = false,
             ),
-            onAdd = {}, onRemove = {}, onRefresh = {}, onOpenCart = {}, onTrackOrder = { _, _ -> },
+            onAdd = {}, onRemove = {}, onRefresh = {}, onOpenCart = {}, onTrackOrder = { _, _ -> }, onOpenOrders = onOpenOrders,
         )
     }
 
@@ -123,8 +131,22 @@ class ScreensTest {
         )
     }
 
-    private fun showOrder(state: OrderUiState, fontScale: Float = 1f) =
-        show(fontScale) { OrderScreen(state, onBackToMenu = {}, onCancel = {}, onOrderAgain = {}) }
+    private fun showOrder(state: OrderUiState, fontScale: Float = 1f, phone: String = "") =
+        show(fontScale) { OrderScreen(state, phone, onBackToMenu = {}, onCancel = {}, onOrderAgain = {}) }
+
+    private val matooke = OrderLine("matooke", "Matooke and groundnut sauce", 1, Ugx(12_000))
+    private val onTheWay = SavedOrder(
+        "9f8e7d6c-0000-4000-8000-000000000000", "token-2", OrderStatus.OUT_FOR_DELIVERY, listOf(matooke, order.lines.single()),
+        Ugx(23_000), placedAt = System.currentTimeMillis(), refused = false,
+    )
+    private val delivered = SavedOrder(order.id, "token-1", OrderStatus.DELIVERED, order.lines, order.total, placedAt = 0, refused = false)
+
+    private fun showHistory(
+        orders: List<SavedOrder>? = listOf(onTheWay, delivered),
+        phone: String = "",
+        fontScale: Float = 1f,
+        onTrackOrder: (String, String) -> Unit = { _, _ -> },
+    ) = show(fontScale) { HistoryScreen(orders, phone, onBack = {}, onTrackOrder = onTrackOrder) }
 
     /** Checks the controls that are wholly on screen; one that is partly scrolled away reports only its visible part. */
     private fun assertEveryControlIsBigEnoughToTap() = compose.onAllNodes(hasClickAction()).fetchSemanticsNodes()
@@ -270,10 +292,11 @@ class ScreensTest {
     @Test
     fun `an order the server can't find says so and offers the way back`() {
         // Refused after the order had loaded: nothing about it can be acted on any more.
-        showOrder(OrderUiState(order.copy(status = OrderStatus.AWAITING_PAYMENT), ConnectionState.Refused))
+        showOrder(OrderUiState(order.copy(status = OrderStatus.AWAITING_PAYMENT), ConnectionState.Refused), phone = RESTAURANT_PHONE)
 
         compose.onNodeWithText("We can't find this order", substring = true).assertIsDisplayed()
         compose.onNodeWithText("Order 1A2B3C4D").assertIsDisplayed()
+        compose.onNodeWithText("Call the restaurant on $RESTAURANT_PHONE").assertIsDisplayed()
         compose.onNodeWithText("Back to menu").assertIsDisplayed()
         compose.onNodeWithText("Cancel payment request").assertDoesNotExist()
     }
@@ -281,7 +304,7 @@ class ScreensTest {
     @Test
     fun `a waiting payment says when it expires, and a failed one can be ordered again`() {
         val state = mutableStateOf(OrderUiState(order.copy(status = OrderStatus.AWAITING_PAYMENT, payBy = 0), ConnectionState.Live))
-        show { OrderScreen(state.value, onBackToMenu = {}, onCancel = {}, onOrderAgain = {}) }
+        show { OrderScreen(state.value, restaurantPhone = "", onBackToMenu = {}, onCancel = {}, onOrderAgain = {}) }
         compose.onNodeWithText("Approve it by", substring = true).assertIsDisplayed()
         compose.onNodeWithText("Order 1A2B3C4D").assertExists()
 
@@ -346,5 +369,93 @@ class ScreensTest {
 
         compose.onNodeWithText("Enter an MTN or Airtel Uganda number", substring = true).assertExists()
         compose.onNodeWithText("MTN MoMo or Airtel Money").assertDoesNotExist()
+    }
+
+    @Test
+    fun `the menu's top bar opens order history`() {
+        var opened = false
+        showMenu(onOpenOrders = { opened = true })
+
+        compose.onNodeWithContentDescription("Your orders").performClick()
+
+        assertTrue(opened)
+    }
+
+    @Test
+    fun `order history stays readable at the largest font size, with each receipt and Track on screen`() {
+        showHistory(phone = RESTAURANT_PHONE, fontScale = LARGEST_FONT)
+        val list = compose.onNode(hasScrollToNodeAction())
+
+        assertEveryControlIsBigEnoughToTap()
+        for (text in listOf("Order 9F8E7D6C", "1 × Matooke and groundnut sauce", "UGX 12,000", "UGX 23,000", "Order 1A2B3C4D", "UGX 11,000")) {
+            list.performScrollToNode(hasText(text))
+            compose.onNodeWithText(text, useUnmergedTree = true).performScrollTo().assertFullyVisible()
+        }
+        list.performScrollToNode(hasText("Track"))
+        compose.onNodeWithText("Track", useUnmergedTree = true).performScrollTo().assertFullyVisible()
+        assertEveryControlIsBigEnoughToTap()
+    }
+
+    @Test
+    @Config(qualifiers = TABLET)
+    fun `a wide window keeps receipts at a readable width`() {
+        showHistory()
+
+        val receipt = compose.onNode(hasText("Order 1A2B3C4D")).getBoundsInRoot().width
+        assertTrue(receipt in 400.dp..600.dp, "the receipt is $receipt wide")
+    }
+
+    @Test
+    fun `order history with no orders says so`() {
+        showHistory(orders = emptyList())
+
+        compose.onNodeWithText("Orders you place on this phone appear here.").assertIsDisplayed()
+    }
+
+    @Test
+    fun `the call button shows only when the build has a number, and opens the dialler with it`() {
+        val phone = mutableStateOf("")
+        show { HistoryScreen(listOf(delivered), phone.value, onBack = {}, onTrackOrder = { _, _ -> }) }
+        compose.onNodeWithText("Call the restaurant", substring = true).assertDoesNotExist()
+
+        phone.value = RESTAURANT_PHONE
+        compose.onNodeWithText("Call the restaurant on $RESTAURANT_PHONE").performClick()
+
+        val dial = shadowOf(RuntimeEnvironment.getApplication()).nextStartedActivity
+        assertEquals(Intent.ACTION_DIAL, dial.action)
+        assertEquals("tel", dial.data?.scheme)
+        assertEquals(RESTAURANT_PHONE, dial.data?.schemeSpecificPart)
+    }
+
+    @Test
+    fun `a refused order's receipt says to quote its reference, and it can't be tracked`() {
+        showHistory(orders = listOf(onTheWay.copy(refused = true)))
+
+        compose.onNodeWithText(
+            "The restaurant can't find this order. Quote this reference if money left your account.", useUnmergedTree = true,
+        ).assertIsDisplayed()
+        compose.onNodeWithText("Your rider is on the way", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText("Track").assertDoesNotExist()
+    }
+
+    @Test
+    fun `each receipt is read as one heading with its status, and Track names its order`() {
+        var tracked: Pair<String, String>? = null
+        showHistory(onTrackOrder = { id, token -> tracked = id to token })
+
+        val heading = SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
+        compose.onNode(heading and hasText("Order 9F8E7D6C") and hasText("Your rider is on the way")).assertExists()
+        compose.onNode(heading and hasText("Order 1A2B3C4D") and hasText("Delivered. Enjoy your meal")).assertExists()
+        compose.onNodeWithContentDescription("Track order 9F8E7D6C").performClick()
+        assertEquals(onTheWay.id to "token-2", tracked)
+        compose.onNodeWithContentDescription("Track order 1A2B3C4D").assertDoesNotExist()
+    }
+
+    @Test
+    fun `a receipt saved before the phone kept its lines says so`() {
+        showHistory(orders = listOf(delivered.copy(lines = emptyList())))
+
+        compose.onNodeWithText("The items in this order weren't kept on this phone.", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Delivery", useUnmergedTree = true).assertDoesNotExist()
     }
 }
