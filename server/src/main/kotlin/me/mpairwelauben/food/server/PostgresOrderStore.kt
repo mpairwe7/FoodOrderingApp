@@ -4,6 +4,8 @@ import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import java.sql.Connection
 import java.sql.ResultSet
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -16,7 +18,11 @@ import me.mpairwelauben.food.shared.StoredOrder
  * Keeps orders in one Postgres table, such as in a Neon database. `body` holds the whole order and is what [load]
  * reads; the other columns repeat fields for queries. `updated_at` and `pay_by` are epoch milliseconds, as in [Order].
  */
-class PostgresOrderStore(settings: DatabaseSettings) : OrderStore, AutoCloseable {
+class PostgresOrderStore(
+    settings: DatabaseSettings,
+    socketTimeout: Duration = 30.seconds,
+    connectionTimeout: Duration = 5.seconds,
+) : OrderStore, AutoCloseable {
     private val pool = HikariDataSource(
         HikariConfig().apply {
             jdbcUrl = settings.jdbcUrl
@@ -28,9 +34,9 @@ class PostgresOrderStore(settings: DatabaseSettings) : OrderStore, AutoCloseable
             // lets it sleep, and Hikari tests a connection that sat idle before lending it, so a dropped one is replaced.
             minimumIdle = 0
             idleTimeout = 60_000
-            connectionTimeout = 5_000
+            this.connectionTimeout = connectionTimeout.inWholeMilliseconds
             // pgJDBC waits forever for a reply by default, and a call that never returns holds the backend's only lock.
-            addDataSourceProperty("socketTimeout", "30")
+            addDataSourceProperty("socketTimeout", socketTimeout.inWholeSeconds.toString())
             addDataSourceProperty("tcpKeepAlive", "true")
         },
     )

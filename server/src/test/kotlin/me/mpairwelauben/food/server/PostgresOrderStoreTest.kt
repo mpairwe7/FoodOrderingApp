@@ -13,6 +13,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -58,31 +59,8 @@ class PostgresOrderStoreTest {
 
     private fun storedOrders() = PostgresOrderStore(database).use { runBlocking { it.load() } }
 
-    private fun <T> sql(query: String, read: (java.sql.ResultSet) -> T): T = DriverManager.getConnection(database.jdbcUrl).use { connection ->
-        connection.createStatement().use { statement -> statement.executeQuery(query).use(read) }
-    }
-
     /** Every row of the table, each as Postgres prints the whole row. */
-    private fun rows(): List<String> = sql("SELECT o::text FROM orders o") { buildList { while (it.next()) add(it.getString(1)) } }
-
-    /** Holds every row locked from another connection while [block] runs, so a statement that changes one waits. */
-    private suspend fun <T> withRowsLocked(block: suspend (release: () -> Unit) -> T): T = DriverManager.getConnection(database.jdbcUrl).use { locker ->
-        locker.autoCommit = false
-        locker.createStatement().use { it.execute("SELECT 1 FROM orders FOR UPDATE") }
-        try {
-            block(locker::rollback)
-        } finally {
-            locker.rollback()
-        }
-    }
-
-    private fun awaitAStatementWaitingForALock() {
-        val deadline = System.nanoTime() + 10_000_000_000
-        while (sql("SELECT count(*) FROM pg_locks WHERE NOT granted") { it.next(); it.getInt(1) } == 0) {
-            check(System.nanoTime() < deadline) { "no statement waited for the lock" }
-            Thread.sleep(10)
-        }
-    }
+    private fun rows(): List<String> = database.sql("SELECT o::text FROM orders o") { buildList { while (it.next()) add(it.getString(1)) } }
 
     @Test
     fun `an order is inserted, loaded and updated`() = runBlocking<Unit> {
@@ -185,7 +163,7 @@ class PostgresOrderStoreTest {
     @Test
     fun `a checkout replayed from a stored row is not taken for its retry, and gets no token for its order`() = runBlocking<Unit> {
         val placed = afterStart { backend -> backend.placed() }
-        val (keyHash, fingerprint, body) = sql("SELECT idempotency_key_hash, fingerprint, body FROM orders") {
+        val (keyHash, fingerprint, body) = database.sql("SELECT idempotency_key_hash, fingerprint, body FROM orders") {
             it.next()
             Triple(it.getString(1), it.getString(2), FoodJson.decodeFromString(Order.serializer(), it.getString(3)))
         }
@@ -205,13 +183,13 @@ class PostgresOrderStoreTest {
 
     @Test
     fun `a statement the database never answers fails after the socket timeout`() = runBlocking<Unit> {
-        PostgresOrderStore(database).use { store ->
+        PostgresOrderStore(database, socketTimeout = 2.seconds).use { store ->
             store.insert(stored)
             val started = System.nanoTime()
-            withRowsLocked { release ->
+            database.withRowsLocked { release ->
                 // Without a socket timeout the update would wait until this lets the lock go, and then succeed.
                 val timer = Executors.newSingleThreadScheduledExecutor()
-                timer.schedule(Runnable { release() }, 45, TimeUnit.SECONDS)
+                timer.schedule(Runnable { release() }, 8, TimeUnit.SECONDS)
                 try {
                     assertFailsWith<SQLException> { store.update(order.copy(status = OrderStatus.PAID, version = 1)) }
                 } finally {
@@ -219,7 +197,7 @@ class PostgresOrderStoreTest {
                 }
             }
             val waited = (System.nanoTime() - started) / 1_000_000_000.0
-            assertTrue(waited in 29.0..44.0, "waited $waited seconds")
+            assertTrue(waited in 1.9..7.5, "waited $waited seconds")
         }
     }
 
@@ -227,10 +205,10 @@ class PostgresOrderStoreTest {
     fun `a status change whose caller is cancelled while it runs still reaches memory`() = runBlocking<Unit> {
         afterStart { backend ->
             val placed = backend.placed()
-            withRowsLocked { release ->
+            database.withRowsLocked { release ->
                 coroutineScope {
                     val paying = launch(Dispatchers.Default) { backend.advance(placed.order.id, OrderStatus.PAID) }
-                    awaitAStatementWaitingForALock()
+                    database.awaitAStatementWaitingForALock()
                     paying.cancel()
                     release()
                     paying.join()
