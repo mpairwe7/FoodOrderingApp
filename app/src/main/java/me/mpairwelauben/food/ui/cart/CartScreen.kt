@@ -167,6 +167,7 @@ private fun PriceRow(label: String, amount: Ugx, emphasised: Boolean = false) {
 private fun CheckoutForm(state: CartUiState, onPhoneChange: (String) -> Unit, onAddressChange: (String) -> Unit, onPay: () -> Unit) {
     val error = state.form.error
     val problem = (error as? CheckoutError.Invalid)?.problem
+    val errorText = error?.text(state.cart)
     val addressFocus = remember { FocusRequester() }
     val phoneFocus = remember { FocusRequester() }
     // Focus goes to the field that needs fixing: it scrolls into view, the keyboard opens, and a screen reader
@@ -186,7 +187,7 @@ private fun CheckoutForm(state: CartUiState, onPhoneChange: (String) -> Unit, on
             supportingText = {
                 FieldHelp(
                     hint = stringResource(R.string.address_hint, DeliveryAddress.MIN_LENGTH, DeliveryAddress.MAX_LENGTH),
-                    error = error.takeIf { problem == CheckoutProblem.ADDRESS },
+                    error = errorText.takeIf { problem == CheckoutProblem.ADDRESS },
                 )
             },
             isError = problem == CheckoutProblem.ADDRESS,
@@ -204,7 +205,7 @@ private fun CheckoutForm(state: CartUiState, onPhoneChange: (String) -> Unit, on
             supportingText = {
                 FieldHelp(
                     hint = state.network?.label ?: stringResource(R.string.phone_hint),
-                    error = error.takeIf { problem == CheckoutProblem.PHONE },
+                    error = errorText.takeIf { problem == CheckoutProblem.PHONE },
                 )
             },
             isError = problem == CheckoutProblem.PHONE,
@@ -212,9 +213,9 @@ private fun CheckoutForm(state: CartUiState, onPhoneChange: (String) -> Unit, on
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
             modifier = Modifier.fillMaxWidth().focusRequester(phoneFocus).semantics { contentType = ContentType.PhoneNumber },
         )
-        if (error != null && problem != CheckoutProblem.ADDRESS && problem != CheckoutProblem.PHONE) {
+        if (errorText != null && problem != CheckoutProblem.ADDRESS && problem != CheckoutProblem.PHONE) {
             Text(
-                error.text(),
+                errorText,
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(top = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },
@@ -246,34 +247,35 @@ private fun CheckoutForm(state: CartUiState, onPhoneChange: (String) -> Unit, on
 
 /** The hint under a field, replaced by what is wrong with it. A screen reader hears the problem when it appears. */
 @Composable
-private fun FieldHelp(hint: String, error: CheckoutError?) {
-    if (error == null) Text(hint) else Text(error.text(), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+private fun FieldHelp(hint: String, error: String?) {
+    if (error == null) Text(hint) else Text(error, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }
 
 @Composable
-private fun CheckoutError.text(): String = when (this) {
+private fun CheckoutError.text(cart: Cart): String = when (this) {
     is CheckoutError.Invalid -> when (problem) {
         CheckoutProblem.PHONE -> stringResource(R.string.error_phone)
         CheckoutProblem.ADDRESS -> stringResource(R.string.error_address, DeliveryAddress.MIN_LENGTH, DeliveryAddress.MAX_LENGTH)
         CheckoutProblem.EMPTY_CART -> stringResource(R.string.cart_empty)
     }
-    is CheckoutError.Refused -> problem.text()
+    is CheckoutError.Refused -> problem.text(cart)
     CheckoutError.Unreachable -> stringResource(R.string.error_unreachable)
     CheckoutError.Busy -> stringResource(R.string.error_busy)
 }
 
-/** A code added after this version shows the restaurant's own message, which is English. */
+/** A code added after this version shows the restaurant's own message, which is English. [cart] names a dish the server knows only by id. */
 @Composable
-private fun OrderProblem.text(): String = when (code) {
+private fun OrderProblem.text(cart: Cart): String = when (code) {
     OrderProblem.Code.OTHER -> message
     OrderProblem.Code.PHONE -> stringResource(R.string.error_phone)
     OrderProblem.Code.ADDRESS -> stringResource(R.string.error_address, DeliveryAddress.MIN_LENGTH, DeliveryAddress.MAX_LENGTH)
     OrderProblem.Code.EMPTY_CART -> stringResource(R.string.cart_empty)
     OrderProblem.Code.DUPLICATE_ITEM -> stringResource(R.string.refused_duplicate_item)
-    OrderProblem.Code.NOT_ON_MENU -> stringResource(R.string.refused_not_on_menu)
+    OrderProblem.Code.NOT_ON_MENU -> cart.lines.find { it.itemId == itemId }?.let { stringResource(R.string.refused_not_on_menu_named, it.name) }
+        ?: stringResource(R.string.refused_not_on_menu)
     OrderProblem.Code.SOLD_OUT -> itemName?.let { stringResource(R.string.refused_sold_out, it) } ?: message
     OrderProblem.Code.BAD_QUANTITY -> stringResource(R.string.refused_bad_quantity, Cart.MAX_QUANTITY)
-    OrderProblem.Code.PRICE_CHANGED -> stringResource(R.string.refused_price_changed)
+    OrderProblem.Code.PRICE_CHANGED -> quote?.let { stringResource(R.string.refused_price_changed, it.total.format()) } ?: message
     OrderProblem.Code.TOO_MANY_PROMPTS -> stringResource(R.string.refused_too_many_prompts)
     OrderProblem.Code.KEY_REUSED -> stringResource(R.string.refused_key_reused)
 }

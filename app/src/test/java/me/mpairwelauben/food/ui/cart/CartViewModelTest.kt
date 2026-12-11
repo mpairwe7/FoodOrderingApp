@@ -30,6 +30,7 @@ import me.mpairwelauben.food.shared.OrderLine
 import me.mpairwelauben.food.shared.OrderProblem
 import me.mpairwelauben.food.shared.PlacedOrder
 import me.mpairwelauben.food.shared.PlaceOrderRequest
+import me.mpairwelauben.food.shared.PriceQuote
 import me.mpairwelauben.food.shared.SampleMenu
 import me.mpairwelauben.food.shared.Tracking
 import me.mpairwelauben.food.shared.Ugx
@@ -42,7 +43,15 @@ import org.junit.Test
 class CartViewModelTest {
     private val backend = InMemoryFoodBackend(clock = { 0 }, newId = { "order-1" }, newToken = { "token-1" })
     private val cart = RoomCartRepository(FakeFoodDao())
-    private val orders = object : OrderRepository {
+    private val orders = ordersOn(backend)
+
+    /** A restaurant whose delivery fee is UGX 3,500, where the app charges UGX 3,000. */
+    private var dearerOrdersCreated = 0
+    private val dearer = InMemoryFoodBackend(
+        clock = { 0 }, newId = { "order-${++dearerOrdersCreated}" }, newToken = { "token-1" }, pricing = { PriceQuote(it, Ugx(3_500)) },
+    )
+
+    private fun ordersOn(backend: InMemoryFoodBackend) = object : OrderRepository {
         override val activeOrder: Flow<ActiveOrder?> = flowOf(null)
         override suspend fun place(request: PlaceOrderRequest): PlacedOrder = backend.asRemote().placeOrder(request)
         override fun track(orderId: String, accessToken: String): Flow<Tracking> = emptyFlow()
@@ -55,7 +64,7 @@ class CartViewModelTest {
     @After
     fun tearDown() = Dispatchers.resetMain()
 
-    private fun runWithViewModel(block: suspend (CartViewModel) -> Unit) = runTest {
+    private fun runWithViewModel(orders: OrderRepository = this.orders, block: suspend (CartViewModel) -> Unit) = runTest {
         val viewModel = CartViewModel(cart, PlaceOrderUseCase(cart, orders, waitBeforeRetry = {}))
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.state.collect {} }
         block(viewModel)
@@ -163,6 +172,38 @@ class CartViewModelTest {
         assertEquals(OrderProblem.Code.PRICE_CHANGED, assertIs<CheckoutError.Refused>(viewModel.state.value.form.error).problem.code)
         assertEquals(Ugx(7_000), viewModel.state.value.quote.total)
         assertNull(viewModel.state.value.form.placedOrder)
+        assertNull(backend.order("order-1", "token-1"), "the restaurant has no order")
+    }
+
+    @Test
+    fun `when the server's delivery fee differs from the app's, the screen shows its total and the next tap orders once`() =
+        runWithViewModel(ordersOn(dearer)) { viewModel ->
+            cart.add(SampleMenu.items.first { it.id == "rolex" })
+            viewModel.onPhoneChange("0772123456")
+            viewModel.onAddressChange("Plot 12, Ntinda")
+            assertEquals(Ugx(7_000), viewModel.state.value.quote.total)
+
+            viewModel.pay()
+            assertEquals(OrderProblem.Code.PRICE_CHANGED, assertIs<CheckoutError.Refused>(viewModel.state.value.form.error).problem.code)
+            assertEquals(PriceQuote(Ugx(4_000), Ugx(3_500)), viewModel.state.value.quote)
+            assertEquals(0, dearerOrdersCreated)
+
+            viewModel.pay()
+            assertEquals(Ugx(7_500), viewModel.state.value.form.placedOrder?.order?.total)
+            assertEquals(1, dearerOrdersCreated)
+        }
+
+    @Test
+    fun `changing the cart after a price refusal shows the app's own prices again`() = runWithViewModel(ordersOn(dearer)) { viewModel ->
+        cart.add(SampleMenu.items.first { it.id == "rolex" })
+        viewModel.onPhoneChange("0772123456")
+        viewModel.onAddressChange("Plot 12, Ntinda")
+        viewModel.pay()
+        assertEquals(Ugx(7_500), viewModel.state.value.quote.total)
+
+        viewModel.increase("rolex")
+
+        assertEquals(PriceQuote(Ugx(8_000), Ugx(3_000)), viewModel.state.value.quote, "the server priced one Rolex, not two")
     }
 
     @Test

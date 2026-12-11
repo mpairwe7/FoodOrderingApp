@@ -34,9 +34,10 @@
     <string name="error_busy">Too many requests came from your network. Wait a minute and tap Pay again; you won\'t be charged twice.</string>
     <string name="refused_sold_out">%1$s is sold out. Remove it to continue.</string>
     <string name="refused_not_on_menu">A dish in your cart is no longer on the menu. Remove it to continue.</string>
+    <string name="refused_not_on_menu_named">%1$s is no longer on the menu. Remove it to continue.</string>
     <string name="refused_duplicate_item">A dish appears twice in your order. Remove one and tap Pay again.</string>
     <string name="refused_bad_quantity">Order 1 to %1$d of each dish.</string>
-    <string name="refused_price_changed">Some prices have changed. Check the new total, then tap Pay again.</string>
+    <string name="refused_price_changed">Prices have changed. The total is now %1$s. Tap Pay to send a request for that amount.</string>
     <string name="refused_too_many_prompts">Too many payment requests were sent to this number. Try again in a few minutes.</string>
     <string name="refused_key_reused">This checkout was already used for a different order. Tap Pay again to start a new one.</string>
     <string name="order_in_progress">Your order</string>

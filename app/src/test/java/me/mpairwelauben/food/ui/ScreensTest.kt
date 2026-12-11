@@ -44,6 +44,7 @@ import me.mpairwelauben.food.shared.Order
 import me.mpairwelauben.food.shared.OrderLine
 import me.mpairwelauben.food.shared.OrderProblem
 import me.mpairwelauben.food.shared.OrderStatus
+import me.mpairwelauben.food.shared.PriceQuote
 import me.mpairwelauben.food.shared.Pricing
 import me.mpairwelauben.food.shared.SampleMenu
 import me.mpairwelauben.food.shared.Ugx
@@ -297,12 +298,31 @@ class ScreensTest {
     }
 
     @Test
-    fun `changed prices ask the customer to check the new total and pay again`() {
-        val changed = OrderProblem(OrderProblem.Reason.INVALID_ORDER, "Prices have changed", OrderProblem.Code.PRICE_CHANGED)
+    fun `changed prices name the new total and ask the customer to pay it`() {
+        val changed = OrderProblem(
+            OrderProblem.Reason.INVALID_ORDER, "Prices have changed", OrderProblem.Code.PRICE_CHANGED, quote = PriceQuote(Ugx(8_000), Ugx(3_500)),
+        )
         showCart(CheckoutForm(error = CheckoutError.Refused(changed)))
 
-        compose.onNodeWithText("Some prices have changed. Check the new total, then tap Pay again.").assertExists()
+        compose.onNodeWithText("Prices have changed. The total is now UGX 11,500. Tap Pay to send a request for that amount.").assertExists()
     }
+
+    @Test
+    fun `a dish no longer on the menu is named from the cart`() {
+        showCart(CheckoutForm(error = CheckoutError.Refused(notOnMenu(itemId = "rolex"))))
+
+        compose.onNodeWithText("Rolex is no longer on the menu. Remove it to continue.").assertExists()
+    }
+
+    @Test
+    fun `a dish no longer on the menu that isn't in the cart is described instead`() {
+        showCart(CheckoutForm(error = CheckoutError.Refused(notOnMenu(itemId = "pizza"))))
+
+        compose.onNodeWithText("A dish in your cart is no longer on the menu. Remove it to continue.").assertExists()
+    }
+
+    private fun notOnMenu(itemId: String) =
+        OrderProblem(OrderProblem.Reason.INVALID_ORDER, "An item in your cart is no longer on the menu", OrderProblem.Code.NOT_ON_MENU, itemId = itemId)
 
     @Test
     fun `a refusal this version has no words for shows the restaurant's own message`() {

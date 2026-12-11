@@ -9,8 +9,8 @@ import me.mpairwelauben.food.shared.OrderProblem
 import me.mpairwelauben.food.shared.OrderRejected
 import me.mpairwelauben.food.shared.PlaceOrderRequest
 import me.mpairwelauben.food.shared.PlacedOrder
-import me.mpairwelauben.food.shared.Pricing
 import me.mpairwelauben.food.shared.RequestedLine
+import me.mpairwelauben.food.shared.Ugx
 import me.mpairwelauben.food.shared.backoffDelayMillis
 
 /** A detail to fix in its own field, found by the app or by the restaurant. The screen turns each into a localised message. */
@@ -33,7 +33,8 @@ sealed interface CheckoutResult {
 /**
  * Pays for the cart with mobile money. Every attempt for one checkout sends the same idempotency key,
  * so retrying after a dropped response returns the order the server already made instead of charging twice.
- * It also sends the total the customer saw, so a changed price is refused before any payment request goes out.
+ * It also sends [shownTotal], the total on the screen, so a total the server no longer charges is refused before any
+ * payment request goes out.
  */
 class PlaceOrderUseCase(
     private val cart: CartRepository,
@@ -41,13 +42,12 @@ class PlaceOrderUseCase(
     private val maxAttempts: Int = 3,
     private val waitBeforeRetry: suspend (attempt: Int) -> Unit = { delay(backoffDelayMillis(it)) },
 ) {
-    suspend operator fun invoke(rawPhone: String, rawAddress: String): CheckoutResult {
+    suspend operator fun invoke(rawPhone: String, rawAddress: String, shownTotal: Ugx): CheckoutResult {
         val payer = MobileMoneyNumber.parse(rawPhone) ?: return CheckoutResult.Invalid(CheckoutProblem.PHONE)
         val address = DeliveryAddress.parse(rawAddress) ?: return CheckoutResult.Invalid(CheckoutProblem.ADDRESS)
         val current = cart.current()
         if (current.lines.isEmpty()) return CheckoutResult.Invalid(CheckoutProblem.EMPTY_CART)
         val lines = current.lines.map { RequestedLine(it.itemId, it.quantity) }
-        val shownTotal = Pricing.quote(current.subtotal).total
 
         var failedAttempts = 0
         var retriedWithNewKey = false

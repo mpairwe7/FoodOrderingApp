@@ -19,6 +19,8 @@ import me.mpairwelauben.food.shared.OrderProblem
 import me.mpairwelauben.food.shared.OrderRejected
 import me.mpairwelauben.food.shared.PlaceOrderRequest
 import me.mpairwelauben.food.shared.PlacedOrder
+import me.mpairwelauben.food.shared.PriceQuote
+import me.mpairwelauben.food.shared.Pricing
 import me.mpairwelauben.food.shared.SampleMenu
 import me.mpairwelauben.food.shared.Tracking
 import me.mpairwelauben.food.shared.Ugx
@@ -57,13 +59,16 @@ class PlaceOrderUseCaseTest {
     private fun placeOrder(network: OrderRepository, maxAttempts: Int = 3) =
         PlaceOrderUseCase(cart, network, maxAttempts, waitBeforeRetry = {})
 
+    /** The total the cart screen shows while the server prices as the app does. */
+    private suspend fun shownTotal() = Pricing.quote(cart.current().subtotal).total
+
     @Test
     fun `places the order, empties the cart, starts a new checkout and remembers the details`() = runTest {
         cart.add(rolex)
         cart.add(rolex)
         val keyUsed = cart.checkoutKey()
 
-        val result = assertIs<CheckoutResult.Placed>(placeOrder(FlakyNetwork())(" 0772 123 456 ", "  Plot 12,  Ntinda, opposite Shell "))
+        val result = assertIs<CheckoutResult.Placed>(placeOrder(FlakyNetwork())(" 0772 123 456 ", "  Plot 12,  Ntinda, opposite Shell ", shownTotal()))
 
         assertEquals(2, result.placed.order.lines.single().quantity)
         assertEquals(address, result.placed.order.deliveryAddress)
@@ -76,7 +81,7 @@ class PlaceOrderUseCaseTest {
     fun `a lost reply is retried with the same key and charges once`() = runTest {
         cart.add(rolex)
 
-        assertIs<CheckoutResult.Placed>(placeOrder(FlakyNetwork(loseReplies = 1))("0772123456", address))
+        assertIs<CheckoutResult.Placed>(placeOrder(FlakyNetwork(loseReplies = 1))("0772123456", address, shownTotal()))
 
         assertEquals(1, ordersCreated)
     }
@@ -86,7 +91,7 @@ class PlaceOrderUseCaseTest {
         cart.add(rolex)
         val key = cart.checkoutKey()
 
-        assertEquals(CheckoutResult.Unreachable, placeOrder(FlakyNetwork(failBeforeSending = 5))("0772123456", address))
+        assertEquals(CheckoutResult.Unreachable, placeOrder(FlakyNetwork(failBeforeSending = 5))("0772123456", address, shownTotal()))
 
         assertEquals(key, cart.checkoutKey())
         assertEquals(1, cart.current().itemCount)
@@ -98,28 +103,48 @@ class PlaceOrderUseCaseTest {
         cart.addAgain(listOf(OrderLine(rolex.id, rolex.name, 2, Ugx(3_500))))
         val network = FlakyNetwork()
 
-        val refused = assertIs<CheckoutResult.Refused>(placeOrder(network)("0772123456", address))
+        val refused = assertIs<CheckoutResult.Refused>(placeOrder(network)("0772123456", address, shownTotal()))
         assertEquals(OrderProblem.Code.PRICE_CHANGED, refused.problem.code)
         assertEquals(0, ordersCreated, "no payment request for an amount the customer didn't see")
         assertEquals(Ugx(8_000), cart.current().subtotal)
 
-        val placed = assertIs<CheckoutResult.Placed>(placeOrder(network)("0772123456", address))
+        val placed = assertIs<CheckoutResult.Placed>(placeOrder(network)("0772123456", address, shownTotal()))
         assertEquals(Ugx(11_000), placed.placed.order.total)
+        assertEquals(1, ordersCreated)
+    }
+
+    @Test
+    fun `when the server's delivery fee differs from the app's, the refusal carries its total and paying that total orders once`() = runTest {
+        val dearer = InMemoryFoodBackend(
+            clock = { 0 }, newId = { "order-${++ordersCreated}" }, newToken = { "token" }, pricing = { PriceQuote(it, Ugx(3_500)) },
+        )
+        val network = object : OrderRepository by FlakyNetwork() {
+            override suspend fun place(request: PlaceOrderRequest): PlacedOrder = dearer.asRemote().placeOrder(request)
+        }
+        cart.add(rolex)
+        val pay = placeOrder(network)
+
+        val refused = assertIs<CheckoutResult.Refused>(pay("0772123456", address, shownTotal()))
+        assertEquals(OrderProblem.Code.PRICE_CHANGED, refused.problem.code)
+        assertEquals(Ugx(7_500), refused.problem.quote?.total)
+        assertEquals(0, ordersCreated)
+
+        assertEquals(Ugx(7_500), assertIs<CheckoutResult.Placed>(pay("0772123456", address, Ugx(7_500))).placed.order.total)
         assertEquals(1, ordersCreated)
     }
 
     @Test
     fun `a rate-limited checkout stops at once and keeps its key, so paying later returns the order the server already made`() = runTest {
         cart.add(rolex)
-        assertEquals(CheckoutResult.Unreachable, placeOrder(FlakyNetwork(loseReplies = 1), maxAttempts = 1)("0772123456", address))
+        assertEquals(CheckoutResult.Unreachable, placeOrder(FlakyNetwork(loseReplies = 1), maxAttempts = 1)("0772123456", address, shownTotal()))
         val key = cart.checkoutKey()
         val limited = FlakyNetwork(rateLimited = 1)
 
-        assertEquals(CheckoutResult.Busy, placeOrder(limited)("0772123456", address))
+        assertEquals(CheckoutResult.Busy, placeOrder(limited)("0772123456", address, shownTotal()))
 
         assertEquals(1, limited.calls, "a server that asked for less traffic isn't retried")
         assertEquals(key, cart.checkoutKey())
-        assertEquals("order-1", assertIs<CheckoutResult.Placed>(placeOrder(FlakyNetwork())("0772123456", address)).placed.order.id)
+        assertEquals("order-1", assertIs<CheckoutResult.Placed>(placeOrder(FlakyNetwork())("0772123456", address, shownTotal())).placed.order.id)
         assertEquals(1, ordersCreated)
     }
 
@@ -131,7 +156,7 @@ class PlaceOrderUseCaseTest {
                 throw OrderRejected(OrderProblem(OrderProblem.Reason.INVALID_ORDER, "This number can't pay", OrderProblem.Code.PHONE))
         }
 
-        assertEquals(CheckoutResult.Invalid(CheckoutProblem.PHONE), placeOrder(stricter)("0772123456", address))
+        assertEquals(CheckoutResult.Invalid(CheckoutProblem.PHONE), placeOrder(stricter)("0772123456", address, shownTotal()))
     }
 
     @Test
@@ -139,8 +164,8 @@ class PlaceOrderUseCaseTest {
         cart.add(rolex)
         val network = FlakyNetwork()
 
-        assertEquals(CheckoutResult.Invalid(CheckoutProblem.PHONE), placeOrder(network)("123", address))
-        assertEquals(CheckoutResult.Invalid(CheckoutProblem.ADDRESS), placeOrder(network)("0772123456", " x "))
+        assertEquals(CheckoutResult.Invalid(CheckoutProblem.PHONE), placeOrder(network)("123", address, shownTotal()))
+        assertEquals(CheckoutResult.Invalid(CheckoutProblem.ADDRESS), placeOrder(network)("0772123456", " x ", shownTotal()))
 
         assertEquals(0, network.calls)
     }
@@ -148,10 +173,10 @@ class PlaceOrderUseCaseTest {
     @Test
     fun `changing the cart after a lost reply starts a fresh checkout instead of failing`() = runTest {
         cart.add(rolex)
-        assertEquals(CheckoutResult.Unreachable, placeOrder(FlakyNetwork(loseReplies = 1), maxAttempts = 1)("0772123456", address))
+        assertEquals(CheckoutResult.Unreachable, placeOrder(FlakyNetwork(loseReplies = 1), maxAttempts = 1)("0772123456", address, shownTotal()))
         cart.add(tea)
 
-        val result = assertIs<CheckoutResult.Placed>(placeOrder(FlakyNetwork())("0772123456", address))
+        val result = assertIs<CheckoutResult.Placed>(placeOrder(FlakyNetwork())("0772123456", address, shownTotal()))
 
         assertEquals(listOf("rolex", "tea"), result.placed.order.lines.map { it.itemId })
         assertEquals(2, ordersCreated)
@@ -167,7 +192,7 @@ class PlaceOrderUseCaseTest {
         }
         val network = FlakyNetwork()
 
-        val result = PlaceOrderUseCase(forgetful, network, waitBeforeRetry = {})("0772 123 456", address)
+        val result = PlaceOrderUseCase(forgetful, network, waitBeforeRetry = {})("0772 123 456", address, shownTotal())
 
         assertIs<CheckoutResult.Placed>(result)
         assertEquals(1, network.calls)
@@ -183,7 +208,7 @@ class PlaceOrderUseCaseTest {
             override suspend fun finishCheckout() = throw IOException("disk full")
         }
 
-        val result = PlaceOrderUseCase(brokenCart, orders, waitBeforeRetry = {})("0772 123 456", address)
+        val result = PlaceOrderUseCase(brokenCart, orders, waitBeforeRetry = {})("0772 123 456", address, shownTotal())
 
         assertEquals("order-1", assertIs<CheckoutResult.Placed>(result).placed.order.id)
         assertEquals(1, ordersCreated)
@@ -197,8 +222,8 @@ class PlaceOrderUseCaseTest {
         }
         val pay = PlaceOrderUseCase(stuck, FlakyNetwork(), waitBeforeRetry = {})
 
-        val first = assertIs<CheckoutResult.Placed>(pay("0772 123 456", address))
-        val again = assertIs<CheckoutResult.Placed>(pay("0772 123 456", address))
+        val first = assertIs<CheckoutResult.Placed>(pay("0772 123 456", address, shownTotal()))
+        val again = assertIs<CheckoutResult.Placed>(pay("0772 123 456", address, shownTotal()))
 
         assertEquals(first.placed.order.id, again.placed.order.id)
         assertEquals(1, ordersCreated, "the items never left the cart, so the key must not have changed either")

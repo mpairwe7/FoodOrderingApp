@@ -57,8 +57,13 @@ class CartViewModel(
 ) : ViewModel() {
     private val form = MutableStateFlow(CheckoutForm(phone = typed[PHONE] ?: "", address = typed[ADDRESS] ?: ""))
 
-    val state: StateFlow<CartUiState> = combine(cart.cart, form) { cart, form ->
-        CartUiState(cart, Pricing.quote(cart.subtotal), form)
+    /** The quote from the server's last price refusal. */
+    private val serverQuote = MutableStateFlow<ServerQuote?>(null)
+
+    val state: StateFlow<CartUiState> = combine(cart.cart, form, serverQuote) { cart, form, server ->
+        // The app's delivery fee and threshold may differ from the server's, so the server's own total is shown for what it priced.
+        val quote = server?.takeIf { it.quantities == cart.quantities() }?.quote ?: Pricing.quote(cart.subtotal)
+        CartUiState(cart, quote, form)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CartUiState())
 
     init {
@@ -93,9 +98,14 @@ class CartViewModel(
 
     fun pay() {
         if (form.value.paying) return
+        val shownTotal = state.value.quote.total
         form.update { it.copy(paying = true, error = null) }
         viewModelScope.launch {
-            val result = placeOrder(form.value.phone, form.value.address)
+            val result = placeOrder(form.value.phone, form.value.address, shownTotal)
+            val refusal = (result as? CheckoutResult.Refused)?.problem
+            val priced = refusal?.lines
+            val quote = refusal?.quote
+            if (priced != null && quote != null) serverQuote.value = ServerQuote(priced.associate { it.itemId to it.quantity }, quote)
             form.update {
                 when (result) {
                     is CheckoutResult.Placed -> it.copy(paying = false, placedOrder = result.placed)
@@ -116,3 +126,8 @@ class CartViewModel(
         const val ADDRESS = "address"
     }
 }
+
+/** The server's quote for exactly these dish ids and quantities. */
+private data class ServerQuote(val quantities: Map<String, Int>, val quote: PriceQuote)
+
+private fun Cart.quantities(): Map<String, Int> = lines.associate { it.itemId to it.quantity }
