@@ -18,7 +18,7 @@ class KitchenTest {
     private val store = object : OrderStore by OrderStore.None {
         override suspend fun update(order: Order) = check(failures-- <= 0) { "database blip" }
     }
-    private val backend = InMemoryFoodBackend(clock = { 0 }, newId = { "order-1" }, newToken = { "token-1" }, store = store)
+    private val backend = InMemoryFoodBackend(clock = { 0 }, newId = { "order-1" }, newToken = { "token-1" }, hashToken = ::sha256Hex, store = store)
     private val request = PlaceOrderRequest("checkout-1", listOf(RequestedLine("rolex", 1)), "0772 123 456", "Plot 12, Ntinda")
 
     @Test

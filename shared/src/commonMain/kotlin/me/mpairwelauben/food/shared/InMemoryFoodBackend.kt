@@ -56,6 +56,10 @@ class InMemoryFoodBackend(
     private val checkouts = mutableMapOf<String, Pair<String, String>>() // key hash -> (request fingerprint, order id)
     private val live = mutableMapOf<String, MutableStateFlow<Order>>() // order id -> its latest state
 
+    init {
+        require(store == OrderStore.None || hashToken("x") != "x") { "A backend with a store needs a hashToken that hashes" }
+    }
+
     fun menu() = MenuResponse(menu, SampleMenu.UPDATED_AT)
 
     /** Loads the orders [store] keeps and returns them as stored. */

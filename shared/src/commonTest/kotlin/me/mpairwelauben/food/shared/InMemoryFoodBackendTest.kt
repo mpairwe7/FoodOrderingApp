@@ -257,9 +257,17 @@ class InMemoryFoodBackendTest {
     fun aDeliveryAddressWithAControlCharacterIsRefusedAsAddress() =
         assertRefused(OrderProblem.Code.ADDRESS, request(address = "Plot 12, Ntinda\u0000"))
 
+    private fun hash(token: String) = "hash-of-$token"
+
     private fun backendOn(store: OrderStore) = InMemoryFoodBackend(
-        clock = { now }, newId = { "order-${++nextId}" }, newToken = { "token-${++nextToken}" }, paymentWindowMillis = window, store = store,
+        clock = { now }, newId = { "order-${++nextId}" }, newToken = { "token-${++nextToken}" }, hashToken = ::hash,
+        paymentWindowMillis = window, store = store,
     )
+
+    @Test
+    fun aBackendWithAStoreNeedsAHashForTokensAndCheckoutKeys() {
+        assertFailsWith<IllegalArgumentException> { InMemoryFoodBackend(clock = { now }, newId = { "x" }, newToken = { "t" }, store = FlakyStore()) }
+    }
 
     @Test
     fun aChangeTheStoreCannotSaveIsNotMadeAndARetryMakesItOnce() = runTest {
@@ -275,7 +283,7 @@ class InMemoryFoodBackendTest {
         assertFailsWith<IllegalStateException> { backend.place(request()) }
         store.down = false
         val retry = assertIs<PlaceResult.Placed>(backend.place(request()))
-        assertEquals(setOf(placed.accessToken, retry.accessToken), store.saved.getValue(placed.order.id).tokenHashes, "only the saved retry added a token")
+        assertEquals(setOf(hash(placed.accessToken), hash(retry.accessToken)), store.saved.getValue(placed.order.id).tokenHashes, "only the saved retry added a token")
 
         val states = backend.watch(placed.order.id, placed.accessToken)!!
         store.down = true
