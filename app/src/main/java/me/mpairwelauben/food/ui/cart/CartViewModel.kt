@@ -89,12 +89,17 @@ class CartViewModel(
     }
 
     fun increase(itemId: String) {
+        forgetCartRefusal()
         viewModelScope.launch { cart.increase(itemId) }
     }
 
     fun removeOne(itemId: String) {
+        forgetCartRefusal()
         viewModelScope.launch { cart.removeOne(itemId) }
     }
+
+    /** A refusal about the cart, such as changed prices, no longer describes it once it changes. Field errors stay. */
+    private fun forgetCartRefusal() = form.update { if (it.error is CheckoutError.Refused) it.copy(error = null) else it }
 
     fun pay() {
         if (form.value.paying) return

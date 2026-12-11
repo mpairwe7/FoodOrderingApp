@@ -204,6 +204,19 @@ class CartViewModelTest {
         viewModel.increase("rolex")
 
         assertEquals(PriceQuote(Ugx(8_000), Ugx(3_000)), viewModel.state.value.quote, "the server priced one Rolex, not two")
+        assertNull(viewModel.state.value.form.error, "the refusal named a total for the old cart")
+    }
+
+    @Test
+    fun `changing the cart keeps an error about the number`() = runWithViewModel { viewModel ->
+        cart.add(SampleMenu.items.first { it.id == "rolex" })
+        viewModel.onPhoneChange("0412123456")
+        viewModel.onAddressChange("Plot 12, Ntinda")
+        viewModel.pay()
+
+        viewModel.increase("rolex")
+
+        assertEquals(CheckoutError.Invalid(CheckoutProblem.PHONE), viewModel.state.value.form.error)
     }
 
     @Test
