@@ -4,6 +4,12 @@ package me.mpairwelauben.food.shared
 interface OrderStore {
     suspend fun load(): List<StoredOrder>
 
+    /** The order as stored, or null. */
+    suspend fun find(id: String): StoredOrder?
+
+    /** The order placed by the checkout whose key hashes to [keyHash], as stored, or null. */
+    suspend fun findByCheckout(keyHash: String): StoredOrder?
+
     /** A new order with its token hash and checkout key hash. */
     suspend fun insert(stored: StoredOrder)
 
@@ -16,6 +22,8 @@ interface OrderStore {
     /** Keeps nothing, so orders last as long as the process. */
     object None : OrderStore {
         override suspend fun load() = emptyList<StoredOrder>()
+        override suspend fun find(id: String): StoredOrder? = null
+        override suspend fun findByCheckout(keyHash: String): StoredOrder? = null
         override suspend fun insert(stored: StoredOrder) {}
         override suspend fun addTokenHash(orderId: String, tokenHash: String) {}
         override suspend fun update(order: Order) {}

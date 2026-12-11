@@ -253,12 +253,14 @@ class InMemoryFoodBackendTest {
         assertEquals(now + window, placed().order.payBy)
     }
 
+    private fun backendOn(store: OrderStore) = InMemoryFoodBackend(
+        clock = { now }, newId = { "order-${++nextId}" }, newToken = { "token-${++nextToken}" }, paymentWindowMillis = window, store = store,
+    )
+
     @Test
     fun aChangeTheStoreCannotSaveIsNotMadeAndARetryMakesItOnce() = runTest {
         val store = FlakyStore()
-        val backend = InMemoryFoodBackend(
-            clock = { now }, newId = { "order-${++nextId}" }, newToken = { "token-${++nextToken}" }, paymentWindowMillis = window, store = store,
-        )
+        val backend = backendOn(store)
 
         store.down = true
         assertFailsWith<IllegalStateException> { backend.place(request()) }
@@ -286,25 +288,117 @@ class InMemoryFoodBackendTest {
         assertEquals(listOf(expired), store.saved.values.map { it.order }, "the store holds what the backend shows")
     }
 
+    @Test
+    fun anOrderSavedWhoseReplyWasLostIsPlacedByThatCall() = runTest {
+        val store = FlakyStore()
+        val backend = backendOn(store)
+
+        store.afterNextSave = { error("reply lost") }
+        val placed = assertIs<PlaceResult.Placed>(backend.place(request()))
+
+        assertTrue(placed.created)
+        assertEquals(placed.order, backend.order(placed.order.id, placed.accessToken))
+        assertEquals(listOf(placed.order), store.saved.values.map { it.order })
+    }
+
+    @Test
+    fun aCheckoutSavedWhoseReplyWasLostIsKnownToTheNextCall() = runTest {
+        val store = FlakyStore()
+        val backend = backendOn(store)
+        for (key in listOf("k1", "k2")) {
+            store.afterNextSave = { store.down = true; error("reply lost") }
+            assertFailsWith<IllegalStateException> { backend.place(request(key = key)) }
+            store.down = false
+        }
+
+        val retry = assertIs<PlaceResult.Placed>(backend.place(request(key = "k1")))
+        val changedCart = assertIs<PlaceResult.Rejected>(backend.place(request(key = "k2", lines = listOf("rolex" to 3))))
+
+        assertFalse(retry.created)
+        assertEquals(OrderProblem.Code.KEY_REUSED, changedCart.problem.code)
+        assertEquals(2, store.saved.size, "no second order for either checkout")
+        assertEquals(retry.order, backend.order(retry.order.id, retry.accessToken))
+        assertEquals(OrderStatus.PAID, backend.advance(retry.order.id, OrderStatus.PAID)?.status)
+    }
+
+    @Test
+    fun aMoveSavedWhoseReplyWasLostIsTakenFromTheStore() = runTest {
+        val store = FlakyStore()
+        val backend = backendOn(store)
+        val placed = assertIs<PlaceResult.Placed>(backend.place(request()))
+        val id = placed.order.id
+        val states = backend.watch(id, placed.accessToken)!!
+
+        store.afterNextSave = { store.down = true; error("reply lost") }
+        assertFailsWith<IllegalStateException> { backend.advance(id, OrderStatus.PAID) }
+        store.down = false
+        val tooLate = assertIs<CancelResult.TooLate>(backend.cancel(id, placed.accessToken), "the stored payment can't be cancelled")
+        assertEquals(OrderStatus.PAID, tooLate.order.status)
+        assertEquals(OrderStatus.PAID, states.value.status, "trackers see the stored state")
+
+        store.afterNextSave = { store.down = true; error("reply lost") }
+        assertFailsWith<IllegalStateException> { backend.advance(id, OrderStatus.PREPARING) }
+        store.down = false
+        assertEquals(OrderStatus.PREPARING, backend.advance(id, OrderStatus.PREPARING)?.status, "the retried move finds itself made")
+        assertEquals(OrderStatus.OUT_FOR_DELIVERY, backend.advance(id, OrderStatus.OUT_FOR_DELIVERY)?.status)
+        assertEquals(listOf(OrderStatus.OUT_FOR_DELIVERY to 3), store.saved.values.map { it.order.status to it.order.version })
+    }
+
+    @Test
+    fun anOrderTheStoreCannotExpireDoesNotStopTheOthers() = runTest {
+        val store = FlakyStore()
+        val backend = backendOn(store)
+        val refused = assertIs<PlaceResult.Placed>(backend.place(request(key = "k1"))).order
+        val other = assertIs<PlaceResult.Placed>(backend.place(request(key = "k2"))).order
+        store.refused = refused.id
+        now += window
+
+        assertFailsWith<IllegalStateException> { backend.expireStalePayments() }
+
+        assertEquals(OrderStatus.PAYMENT_EXPIRED, store.saved.getValue(other.id).order.status)
+    }
+
     private class FlakyStore : OrderStore {
         var down = false
+
+        /** Writes to this order fail, as for a row the database refuses. */
+        var refused: String? = null
+
+        /** Runs once, after the next write is saved, to fail it as a lost reply would. */
+        var afterNextSave: (() -> Unit)? = null
         val saved = mutableMapOf<String, StoredOrder>()
+
+        private fun write(orderId: String, change: () -> Unit) {
+            check(!down && orderId != refused) { "store is down" }
+            change()
+            afterNextSave?.also { afterNextSave = null }?.invoke()
+        }
 
         override suspend fun load() = saved.values.toList()
 
-        override suspend fun insert(stored: StoredOrder) {
+        override suspend fun find(id: String): StoredOrder? {
             check(!down) { "store is down" }
+            return saved[id]
+        }
+
+        override suspend fun findByCheckout(keyHash: String): StoredOrder? {
+            check(!down) { "store is down" }
+            return saved.values.singleOrNull { it.idempotencyKeyHash == keyHash }
+        }
+
+        override suspend fun insert(stored: StoredOrder) = write(stored.order.id) {
+            check(saved.values.none { it.idempotencyKeyHash == stored.idempotencyKeyHash }) { "checkout key taken" }
             saved[stored.order.id] = stored
         }
 
-        override suspend fun addTokenHash(orderId: String, tokenHash: String) {
-            check(!down) { "store is down" }
+        override suspend fun addTokenHash(orderId: String, tokenHash: String) = write(orderId) {
             saved[orderId] = saved.getValue(orderId).let { it.copy(tokenHashes = it.tokenHashes + tokenHash) }
         }
 
-        override suspend fun update(order: Order) {
-            check(!down) { "store is down" }
-            saved[order.id] = saved.getValue(order.id).copy(order = order)
+        override suspend fun update(order: Order) = write(order.id) {
+            val old = saved.getValue(order.id)
+            check(old.order.version == order.version - 1) { "version ${order.version - 1} is not stored" }
+            saved[order.id] = old.copy(order = order)
         }
     }
 }

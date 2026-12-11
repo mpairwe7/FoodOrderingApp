@@ -3,7 +3,9 @@ package me.mpairwelauben.food.server
 import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import java.sql.Connection
+import java.sql.ResultSet
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import me.mpairwelauben.food.shared.FoodJson
 import me.mpairwelauben.food.shared.Order
@@ -59,19 +61,11 @@ class PostgresOrderStore(settings: DatabaseSettings) : OrderStore, AutoCloseable
 
     // shortcut: loads every order ever placed. Load only recent and unfinished ones, and read the rest on demand,
     // once the table outgrows the server's memory.
-    override suspend fun load(): List<StoredOrder> = withConnection { connection ->
-        connection.prepareStatement("SELECT body, token_hashes, idempotency_key_hash, fingerprint FROM orders").use { statement ->
-            statement.executeQuery().use { rows ->
-                buildList {
-                    while (rows.next()) {
-                        val order = FoodJson.decodeFromString(Order.serializer(), rows.getString(1))
-                        val tokenHashes = (rows.getArray(2).array as Array<*>).map { it as String }.toSet()
-                        add(StoredOrder(order, tokenHashes, rows.getString(3), rows.getString(4)))
-                    }
-                }
-            }
-        }
-    }
+    override suspend fun load(): List<StoredOrder> = select("")
+
+    override suspend fun find(id: String): StoredOrder? = select("WHERE id = ?", id).singleOrNull()
+
+    override suspend fun findByCheckout(keyHash: String): StoredOrder? = select("WHERE idempotency_key_hash = ?", keyHash).singleOrNull()
 
     override suspend fun insert(stored: StoredOrder) {
         val order = stored.order
@@ -101,6 +95,19 @@ class PostgresOrderStore(settings: DatabaseSettings) : OrderStore, AutoCloseable
 
     override fun close() = pool.close()
 
+    private suspend fun select(where: String, vararg parameters: Any?): List<StoredOrder> = withConnection { connection ->
+        connection.prepareStatement("SELECT id, body, token_hashes, idempotency_key_hash, fingerprint FROM orders $where").use { statement ->
+            parameters.forEachIndexed { index, value -> statement.setObject(index + 1, value) }
+            statement.executeQuery().use { rows -> buildList { while (rows.next()) add(rows.storedOrder()) } }
+        }
+    }
+
+    private fun ResultSet.storedOrder(): StoredOrder {
+        val order = FoodJson.decodeFromString(Order.serializer(), getString(2))
+        val tokenHashes = (getArray(3).array as Array<*>).map { it as String }.toSet()
+        return StoredOrder(order, tokenHashes, getString(4), getString(5))
+    }
+
     /** Runs [sql] with [parameters] in order, and returns how many rows it changed. */
     private suspend fun change(sql: String, vararg parameters: Any?): Int = withConnection { connection ->
         connection.prepareStatement(sql).use { statement ->
@@ -109,5 +116,9 @@ class PostgresOrderStore(settings: DatabaseSettings) : OrderStore, AutoCloseable
         }
     }
 
-    private suspend fun <T> withConnection(block: (Connection) -> T): T = withContext(Dispatchers.IO) { pool.connection.use(block) }
+    // A statement that started runs to the end and its result reaches the caller, even if the caller was cancelled
+    // meanwhile, so memory never misses a change the database made. NonCancellable goes outside the switch to IO:
+    // withContext(Dispatchers.IO + NonCancellable) would still drop the result on the way back to a cancelled caller.
+    private suspend fun <T> withConnection(block: (Connection) -> T): T =
+        withContext(NonCancellable) { withContext(Dispatchers.IO) { pool.connection.use(block) } }
 }

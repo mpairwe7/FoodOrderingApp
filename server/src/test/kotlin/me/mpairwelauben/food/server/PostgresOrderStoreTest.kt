@@ -12,6 +12,9 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.mpairwelauben.food.shared.FoodJson
 import me.mpairwelauben.food.shared.InMemoryFoodBackend
@@ -72,12 +75,24 @@ class PostgresOrderStoreTest {
         }
     }
 
+    private fun awaitAStatementWaitingForALock() {
+        val deadline = System.nanoTime() + 10_000_000_000
+        while (sql("SELECT count(*) FROM pg_locks WHERE NOT granted") { it.next(); it.getInt(1) } == 0) {
+            check(System.nanoTime() < deadline) { "no statement waited for the lock" }
+            Thread.sleep(10)
+        }
+    }
+
     @Test
     fun `an order is inserted, loaded and updated`() = runBlocking<Unit> {
         val paid = order.copy(status = OrderStatus.PAID, updatedAt = 2_000, version = 1)
         PostgresOrderStore(database).use { store ->
             store.insert(stored)
             assertEquals(listOf(stored), store.load())
+            assertEquals(stored, store.find(order.id))
+            assertEquals(stored, store.findByCheckout("key-hash-1"))
+            assertNull(store.find("order-99"))
+            assertNull(store.findByCheckout("key-hash-99"))
             store.update(paid)
             store.addTokenHash(order.id, "hash-2")
         }
@@ -205,6 +220,26 @@ class PostgresOrderStoreTest {
             val waited = (System.nanoTime() - started) / 1_000_000_000.0
             assertTrue(waited in 29.0..44.0, "waited $waited seconds")
         }
+    }
+
+    @Test
+    fun `a status change whose caller is cancelled while it runs still reaches memory`() = runBlocking<Unit> {
+        afterStart { backend ->
+            val placed = backend.placed()
+            withRowsLocked { release ->
+                coroutineScope {
+                    val paying = launch(Dispatchers.Default) { backend.advance(placed.order.id, OrderStatus.PAID) }
+                    awaitAStatementWaitingForALock()
+                    paying.cancel()
+                    release()
+                    paying.join()
+                }
+            }
+
+            assertEquals(OrderStatus.PAID, backend.order(placed.order.id, placed.accessToken)?.status)
+            assertEquals(OrderStatus.PREPARING, backend.advance(placed.order.id, OrderStatus.PREPARING)?.status)
+        }
+        assertEquals(OrderStatus.PREPARING, storedOrders().single().order.status)
     }
 
     @Test

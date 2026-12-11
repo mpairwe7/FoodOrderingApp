@@ -1,5 +1,6 @@
 package me.mpairwelauben.food.shared
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -33,7 +34,9 @@ sealed interface CancelResult {
  * live trackers hear about it.
  *
  * Every change is written to [store] first, under the same lock. If that write fails, nothing changes here and the
- * exception reaches the caller, so a retry with the same idempotency key is safe. Call [restore] once, before serving.
+ * exception reaches the caller, so a retry with the same idempotency key is safe. A write can also land with its reply
+ * lost, so after a failed write the backend reads the store, and takes what it holds when it is ahead of memory.
+ * Call [restore] once, before serving.
  * Access tokens and checkout keys are kept only as [hashToken] of them, so reading the store doesn't let anyone act as
  * the customer.
  */
@@ -81,9 +84,24 @@ class InMemoryFoodBackend(
         live.getValue(id).asStateFlow()
     }
 
-    /** Expires every payment request older than the window. Returns the orders it expired. */
+    /**
+     * Expires every payment request older than the window. Returns the orders it expired. An order the store can't
+     * expire doesn't stop the others; the first such failure is thrown once all were tried.
+     */
     suspend fun expireStalePayments(): List<Order> = mutex.withLock {
-        orders.keys.toList().mapNotNull { id -> orders.getValue(id).takeIf { isStale(it) }?.let { current(id) } }
+        var failure: Exception? = null
+        val expired = orders.keys.toList().mapNotNull { id ->
+            try {
+                orders.getValue(id).takeIf { isStale(it) }?.let { current(id) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failure = failure ?: e
+                null
+            }
+        }
+        failure?.let { throw it }
+        expired
     }
 
     /** Cancels an order whose payment hasn't been approved yet. */
@@ -91,7 +109,8 @@ class InMemoryFoodBackend(
         if (!holds(id, accessToken)) return@withLock CancelResult.NotFound
         val order = current(id)!!
         if (order.status != OrderStatus.AWAITING_PAYMENT) return@withLock CancelResult.TooLate(order)
-        CancelResult.Cancelled(move(order, OrderStatus.CANCELLED))
+        val moved = move(order, OrderStatus.CANCELLED)
+        if (moved.status == OrderStatus.CANCELLED) CancelResult.Cancelled(moved) else CancelResult.TooLate(moved)
     }
 
     suspend fun place(request: PlaceOrderRequest): PlaceResult = mutex.withLock {
@@ -103,19 +122,7 @@ class InMemoryFoodBackend(
             "|" + (MobileMoneyNumber.parse(request.payerPhone)?.e164 ?: request.payerPhone) +
             "|" + (address?.value ?: request.deliveryAddress)
 
-        checkouts[keyHash]?.let { (seenFingerprint, orderId) ->
-            return@withLock if (seenFingerprint == fingerprint) {
-                val order = current(orderId)!!
-                val token = newToken()
-                val hash = hashToken(token)
-                store.addTokenHash(orderId, hash)
-                tokenHashes.getValue(orderId) += hash
-                PlaceResult.Placed(order, token, created = false)
-            } else {
-                val problem = OrderProblem(OrderProblem.Reason.KEY_REUSED, "This checkout was already used for a different order", OrderProblem.Code.KEY_REUSED)
-                PlaceResult.Rejected(problem)
-            }
-        }
+        if (keyHash in checkouts) return@withLock replay(keyHash, fingerprint)
 
         val payer = MobileMoneyNumber.parse(request.payerPhone)
             ?: return@withLock invalid(OrderProblem.Code.PHONE, "Enter an MTN or Airtel Uganda number")
@@ -158,7 +165,18 @@ class InMemoryFoodBackend(
 
         val token = newToken()
         val stored = StoredOrder(order, setOf(hashToken(token)), keyHash, fingerprint)
-        store.insert(stored)
+        try {
+            store.insert(stored)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // This insert, or an earlier one for the key whose reply was lost, may have landed.
+            val saved = store.findByCheckout(keyHash) ?: throw e
+            if (saved != stored) {
+                remember(saved)
+                return@withLock replay(keyHash, fingerprint)
+            }
+        }
         remember(stored)
         PlaceResult.Placed(order, token, created = true)
     }
@@ -167,7 +185,22 @@ class InMemoryFoodBackend(
     suspend fun advance(id: String, to: OrderStatus): Order? = mutex.withLock {
         val current = current(id) ?: return@withLock null
         if (!OrderFlow.canMove(current.status, to)) return@withLock null
-        move(current, to)
+        move(current, to).takeIf { it.status == to }
+    }
+
+    /** Answers a checkout key seen before: its order with a new token for the same request, or KEY_REUSED. */
+    private suspend fun replay(keyHash: String, fingerprint: String): PlaceResult {
+        val (seenFingerprint, orderId) = checkouts.getValue(keyHash)
+        if (seenFingerprint != fingerprint) {
+            val problem = OrderProblem(OrderProblem.Reason.KEY_REUSED, "This checkout was already used for a different order", OrderProblem.Code.KEY_REUSED)
+            return PlaceResult.Rejected(problem)
+        }
+        val order = current(orderId)!!
+        val token = newToken()
+        val hash = hashToken(token)
+        store.addTokenHash(orderId, hash)
+        tokenHashes.getValue(orderId) += hash
+        return PlaceResult.Placed(order, token, created = false)
     }
 
     /** The order as it stands now, with an overdue payment request expired first. Call only under [mutex]. */
@@ -182,19 +215,33 @@ class InMemoryFoodBackend(
     private fun isStale(order: Order) =
         order.status == OrderStatus.AWAITING_PAYMENT && clock() - order.updatedAt >= paymentWindowMillis
 
-    private suspend fun move(order: Order, to: OrderStatus): Order =
-        order.copy(status = to, updatedAt = clock(), version = order.version + 1).also {
-            store.update(it)
-            orders[it.id] = it
-            live.getValue(it.id).value = it
+    /**
+     * Writes the move, then shows it. If the write fails but the store holds this move or a later one, as when a
+     * reply was lost, returns the stored order, whose status may differ from [to].
+     */
+    private suspend fun move(order: Order, to: OrderStatus): Order {
+        val moved = order.copy(status = to, updatedAt = clock(), version = order.version + 1)
+        try {
+            store.update(moved)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val saved = store.find(order.id)?.takeIf { it.order.version >= moved.version } ?: throw e
+            remember(saved)
+            return saved.order
         }
+        orders[moved.id] = moved
+        live.getValue(moved.id).value = moved
+        return moved
+    }
 
     private fun remember(stored: StoredOrder) {
         val order = stored.order
         orders[order.id] = order
         tokenHashes[order.id] = stored.tokenHashes.toMutableSet()
         checkouts[stored.idempotencyKeyHash] = stored.fingerprint to order.id
-        live[order.id] = MutableStateFlow(order)
+        // An order already watched keeps its flow, so its trackers see the stored state.
+        live.getOrPut(order.id) { MutableStateFlow(order) }.value = order
     }
 
     private fun invalid(
