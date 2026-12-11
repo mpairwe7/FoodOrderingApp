@@ -25,7 +25,10 @@ class PostgresOrderStore(
     settings: DatabaseSettings,
     socketTimeout: Duration = 30.seconds,
     connectionTimeout: Duration = 5.seconds,
-    /** Below [socketTimeout], so that Postgres ends a statement stuck on a lock before the store stops waiting for it. */
+    /**
+     * Below [socketTimeout], so that Postgres ends a statement stuck on a lock before the store stops waiting for it.
+     * Otherwise the statement could still commit, unseen by memory.
+     */
     statementTimeout: Duration = 20.seconds,
     private val time: TimeSource = TimeSource.Monotonic,
 ) : OrderStore, AutoCloseable {
@@ -47,7 +50,6 @@ class PostgresOrderStore(
             // pgJDBC waits forever for a reply by default, and a call that never returns holds the backend's only lock.
             addDataSourceProperty("socketTimeout", socketTimeout.inWholeSeconds.toString())
             addDataSourceProperty("tcpKeepAlive", "true")
-            // A statement the store stopped waiting for could otherwise still commit, unseen by memory.
             connectionInitSql = "SET statement_timeout = ${statementTimeout.inWholeMilliseconds}"
         },
     )
@@ -110,7 +112,7 @@ class PostgresOrderStore(
         check(changed == 1) { "Order ${order.id} is not stored at version ${order.version - 1}" }
     }
 
-    /** True while a call has run longer than its timeouts allow, which a slow or unreachable database can't cause. */
+    /** True while a call has run longer than its timeouts allow. A slow or unreachable database ends a call within them. */
     fun isStuck(): Boolean = callsStarted.values.any { it.elapsedNow() > stuckAfter }
 
     override fun close() = pool.close()

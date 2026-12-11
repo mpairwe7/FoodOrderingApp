@@ -90,8 +90,8 @@ class InMemoryFoodBackend(
     /**
      * Expires every payment request older than the window. It locks for one order at a time, so other requests get in
      * between, and a database that fails every write doesn't hold them up for the whole sweep. Returns the orders that end
-     * up expired, which leaves out one the store shows was paid. An order the store can't expire doesn't stop the others;
-     * the first such failure is thrown once all were tried.
+     * up expired, which leaves out one the store shows was paid. An order the store can't expire doesn't stop the others.
+     * The first such failure is thrown once all were tried.
      */
     suspend fun expireStalePayments(): List<Order> {
         val stale = mutex.withLock { orders.values.filter(::isStale).map { it.id } }
