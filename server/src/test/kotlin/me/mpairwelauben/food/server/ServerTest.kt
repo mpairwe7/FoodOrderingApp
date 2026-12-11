@@ -41,6 +41,7 @@ import me.mpairwelauben.food.shared.OrderStatus
 import me.mpairwelauben.food.shared.OrderTracker
 import me.mpairwelauben.food.shared.PlaceOrderRequest
 import me.mpairwelauben.food.shared.PlacedOrder
+import me.mpairwelauben.food.shared.PriceQuote
 import me.mpairwelauben.food.shared.RequestedLine
 import me.mpairwelauben.food.shared.Tracking
 import me.mpairwelauben.food.shared.Ugx
@@ -261,6 +262,7 @@ class ServerTest {
         assertEquals(OrderProblem.Code.PHONE, badPhone.problem.code)
         assertEquals(OrderProblem.Code.PRICE_CHANGED, stale.problem.code)
         assertEquals(listOf(OrderLine("luwombo", "Chicken luwombo", 2, Ugx(25_000))), stale.problem.lines)
+        assertEquals(PriceQuote(Ugx(50_000), Ugx.ZERO), stale.problem.quote)
     }
 
     @Test
