@@ -29,19 +29,24 @@ import io.ktor.websocket.Frame
 import io.ktor.websocket.close
 import java.net.InetAddress
 import java.net.UnknownHostException
+import java.security.MessageDigest
+import java.util.HexFormat
 import java.util.UUID
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.channels.consumeEach
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import me.mpairwelauben.food.shared.CancelResult
 import me.mpairwelauben.food.shared.FoodJson
 import me.mpairwelauben.food.shared.InMemoryFoodBackend
 import me.mpairwelauben.food.shared.Order
 import me.mpairwelauben.food.shared.OrderProblem
+import me.mpairwelauben.food.shared.OrderStore
 import me.mpairwelauben.food.shared.PlaceOrderRequest
 import me.mpairwelauben.food.shared.PlaceResult
 import me.mpairwelauben.food.shared.PlacedOrder
+import org.slf4j.LoggerFactory
 
 fun main() {
     val port = System.getenv("PORT")?.toIntOrNull() ?: 8080
@@ -49,16 +54,24 @@ fun main() {
     val hops = System.getenv("TRUSTED_PROXY_HOPS")?.let { value ->
         value.toIntOrNull()?.takeIf { it >= 0 } ?: error("TRUSTED_PROXY_HOPS must be 0 or a positive number, not \"$value\"")
     }
-    embeddedServer(Netty, port = port, host = "0.0.0.0") { module(trustedProxyHops = hops) }.start(wait = true)
-}
-
-fun Application.module(
-    backend: InMemoryFoodBackend = InMemoryFoodBackend(
+    val store = System.getenv("DATABASE_URL")?.let { PostgresOrderStore(DatabaseSettings.parse(it)) }
+    val backend = InMemoryFoodBackend(
         clock = System::currentTimeMillis,
         newId = { UUID.randomUUID().toString() },
         newToken = { UUID.randomUUID().toString() },
+        hashToken = ::sha256Hex,
         paymentWindowMillis = (System.getenv("PAYMENT_WINDOW_SECONDS")?.toLongOrNull() ?: 300) * 1_000,
-    ),
+        store = store ?: OrderStore.None,
+    )
+    val restored = runBlocking { backend.restore() }
+    LoggerFactory.getLogger("me.mpairwelauben.food.server").info(
+        if (store == null) "DATABASE_URL is not set, so orders are kept in memory and lost when the server stops." else "Loaded ${restored.size} orders from Postgres.",
+    )
+    embeddedServer(Netty, port = port, host = "0.0.0.0") { module(backend, trustedProxyHops = hops, restored = restored) }.start(wait = true)
+}
+
+fun Application.module(
+    backend: InMemoryFoodBackend,
     simulateKitchen: Boolean = true,
     sweepPayments: Boolean = true,
     /**
@@ -67,6 +80,8 @@ fun Application.module(
      */
     trustedProxyHops: Int? = null,
     ordersPerMinute: Int = 30,
+    /** Orders loaded at startup. The demo kitchen carries on with the ones that aren't finished. */
+    restored: List<Order> = emptyList(),
 ) {
     install(ContentNegotiation) { json(FoodJson) }
     if (trustedProxyHops == null) {
@@ -88,12 +103,18 @@ fun Application.module(
         timeoutMillis = 30_000
     }
     val kitchen = Kitchen(backend, scope = this)
+    if (simulateKitchen) restored.forEach(kitchen::cook)
     if (sweepPayments) {
         // Tells live trackers about expired payment requests; reads already expire them lazily.
         launch {
             while (true) {
                 delay(30_000)
-                backend.expireStalePayments()
+                // A database that is out of reach for a while must not stop the sweeper for good.
+                try {
+                    backend.expireStalePayments()
+                } catch (e: Exception) {
+                    log.warn("Couldn't expire stale payment requests", e)
+                }
             }
         }
     }
@@ -173,6 +194,9 @@ private fun clientKey(address: String): String {
     }
     return if (bytes.size == 16) bytes.copyOf(8).joinToString("") { "%02x".format(it) } + "/64" else address
 }
+
+/** Tokens are random UUIDs, not passwords, so one plain SHA-256 is enough to keep them from anyone reading the database. */
+internal fun sha256Hex(token: String): String = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(token.toByteArray()))
 
 /** The token from `Authorization: Bearer <token>`, or null. */
 private fun ApplicationCall.bearerToken(): String? =

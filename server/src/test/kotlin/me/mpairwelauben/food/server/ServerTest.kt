@@ -32,6 +32,7 @@ import me.mpairwelauben.food.shared.OrderRejected
 import me.mpairwelauben.food.shared.OrderStatus
 import me.mpairwelauben.food.shared.OrderTracker
 import me.mpairwelauben.food.shared.PlaceOrderRequest
+import me.mpairwelauben.food.shared.PlacedOrder
 import me.mpairwelauben.food.shared.RequestedLine
 import me.mpairwelauben.food.shared.Tracking
 import me.mpairwelauben.food.shared.Ugx
@@ -39,10 +40,15 @@ import me.mpairwelauben.food.shared.createFoodHttpClient
 
 class ServerTest {
     private var nextId = 0
-    private val backend = InMemoryFoodBackend(clock = { 1_000 }, newId = { "order-${++nextId}" }, newToken = { "token-$nextId" })
+    private var nextToken = 0
+    private val backend = InMemoryFoodBackend(clock = { 1_000 }, newId = { "order-${++nextId}" }, newToken = { "token-${++nextToken}" })
     private val request = PlaceOrderRequest("checkout-1", listOf(RequestedLine("luwombo", 2)), "0772 123 456", "Plot 12, Ntinda")
 
-    private fun ApplicationTestBuilder.api(ordersPerMinute: Int = 30, trustedProxyHops: Int? = null): FoodApi {
+    private fun ApplicationTestBuilder.api(
+        backend: InMemoryFoodBackend = this@ServerTest.backend,
+        ordersPerMinute: Int = 30,
+        trustedProxyHops: Int? = null,
+    ): FoodApi {
         application {
             module(backend, simulateKitchen = false, sweepPayments = false, trustedProxyHops = trustedProxyHops, ordersPerMinute = ordersPerMinute)
         }
@@ -117,7 +123,25 @@ class ServerTest {
 
         assertEquals(Ugx(50_000), first.order.subtotal)
         assertEquals(Ugx.ZERO, first.order.delivery)
-        assertEquals(first, retry)
+        assertEquals(first.order, retry.order)
+        assertEquals(first.order, api.order(first.order.id, retry.accessToken), "the retry's token works")
+        assertEquals(first.order, api.order(first.order.id, first.accessToken), "and so does the first one")
+    }
+
+    @Test
+    fun `an order placed before a restart can be read with its token after it`() {
+        val database = TestPostgres.newDatabase()
+        val backendOn = { store: PostgresOrderStore ->
+            InMemoryFoodBackend(clock = { 1_000 }, newId = { "order-${++nextId}" }, newToken = { "token-${++nextToken}" }, hashToken = ::sha256Hex, store = store)
+        }
+        lateinit var placed: PlacedOrder
+
+        PostgresOrderStore(database).use { store ->
+            testApplication { placed = api(backendOn(store).also { it.restore() }).placeOrder(request) }
+        }
+        PostgresOrderStore(database).use { store ->
+            testApplication { assertEquals(placed.order, api(backendOn(store).also { it.restore() }).order(placed.order.id, placed.accessToken)) }
+        }
     }
 
     @Test

@@ -7,6 +7,10 @@ serialization = "1.9.0"
 ktor = "3.2.3"
 logback = "1.6.8"
 netty = "4.2.22.Final"
+postgresql = "42.7.15"
+hikari = "7.1.0"
+embeddedPostgres = "2.2.3"
+embeddedPostgresBinaries = "18.7.0"
 composeBom = "2025.06.01"
 activityCompose = "1.10.1"
 coreKtx = "1.16.0"
@@ -37,6 +41,10 @@ ktor-server-forwarded-header = { module = "io.ktor:ktor-server-forwarded-header"
 ktor-server-test-host = { module = "io.ktor:ktor-server-test-host", version.ref = "ktor" }
 netty-bom = { module = "io.netty:netty-bom", version.ref = "netty" }
 logback-classic = { module = "ch.qos.logback:logback-classic", version.ref = "logback" }
+postgresql = { module = "org.postgresql:postgresql", version.ref = "postgresql" }
+hikari = { module = "com.zaxxer:HikariCP", version.ref = "hikari" }
+embedded-postgres = { module = "io.zonky.test:embedded-postgres", version.ref = "embeddedPostgres" }
+embedded-postgres-binaries-bom = { module = "io.zonky.test.postgres:embedded-postgres-binaries-bom", version.ref = "embeddedPostgresBinaries" }
 
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
