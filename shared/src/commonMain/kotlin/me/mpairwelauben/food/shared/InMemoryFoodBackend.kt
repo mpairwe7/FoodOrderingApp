@@ -6,7 +6,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withTimeoutOrNull
 
 sealed interface PlaceResult {
     /**
@@ -58,9 +57,6 @@ class InMemoryFoodBackend(
     private val live = mutableMapOf<String, MutableStateFlow<Order>>() // order id -> its latest state
 
     fun menu() = MenuResponse(menu, SampleMenu.UPDATED_AT)
-
-    /** False when the lock isn't free within [timeoutMillis], as while a store call hangs. */
-    suspend fun isResponsive(timeoutMillis: Long): Boolean = withTimeoutOrNull(timeoutMillis) { mutex.withLock { } } != null
 
     /** Loads the orders [store] keeps and returns them as stored. */
     suspend fun restore(): List<Order> = mutex.withLock {

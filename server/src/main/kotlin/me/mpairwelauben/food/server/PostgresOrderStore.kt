@@ -4,8 +4,11 @@ import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import java.sql.Connection
 import java.sql.ResultSet
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -24,7 +27,11 @@ class PostgresOrderStore(
     connectionTimeout: Duration = 5.seconds,
     /** Below [socketTimeout], so that Postgres ends a statement stuck on a lock before the store stops waiting for it. */
     statementTimeout: Duration = 20.seconds,
+    private val time: TimeSource = TimeSource.Monotonic,
 ) : OrderStore, AutoCloseable {
+    private val stuckAfter = socketTimeout + connectionTimeout + 10.seconds
+    private val callsStarted = ConcurrentHashMap<Any, TimeMark>()
+
     private val pool = HikariDataSource(
         HikariConfig().apply {
             jdbcUrl = settings.jdbcUrl
@@ -103,6 +110,9 @@ class PostgresOrderStore(
         check(changed == 1) { "Order ${order.id} is not stored at version ${order.version - 1}" }
     }
 
+    /** True while a call has run longer than its timeouts allow, which a slow or unreachable database can't cause. */
+    fun isStuck(): Boolean = callsStarted.values.any { it.elapsedNow() > stuckAfter }
+
     override fun close() = pool.close()
 
     private suspend fun select(where: String, vararg parameters: Any?): List<StoredOrder> = withConnection { connection ->
@@ -136,6 +146,15 @@ class PostgresOrderStore(
     // meanwhile, so cancelling a request doesn't leave memory behind the database. NonCancellable goes outside the switch
     // to IO, because withContext(Dispatchers.IO + NonCancellable) would still drop the result on the way back to a
     // cancelled caller.
-    private suspend fun <T> withConnection(block: (Connection) -> T): T =
-        withContext(NonCancellable) { withContext(Dispatchers.IO) { pool.connection.use(block) } }
+    private suspend fun <T> withConnection(block: (Connection) -> T): T = withContext(NonCancellable) {
+        withContext(Dispatchers.IO) {
+            val call = Any()
+            callsStarted[call] = time.markNow()
+            try {
+                pool.connection.use(block)
+            } finally {
+                callsStarted.remove(call)
+            }
+        }
+    }
 }

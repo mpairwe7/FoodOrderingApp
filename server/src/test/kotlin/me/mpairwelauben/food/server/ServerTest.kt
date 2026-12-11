@@ -23,8 +23,10 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineStart
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -38,12 +40,10 @@ import me.mpairwelauben.food.shared.ConnectionState
 import me.mpairwelauben.food.shared.FoodApi
 import me.mpairwelauben.food.shared.FoodJson
 import me.mpairwelauben.food.shared.InMemoryFoodBackend
-import me.mpairwelauben.food.shared.Order
 import me.mpairwelauben.food.shared.OrderLine
 import me.mpairwelauben.food.shared.OrderProblem
 import me.mpairwelauben.food.shared.OrderRejected
 import me.mpairwelauben.food.shared.OrderStatus
-import me.mpairwelauben.food.shared.OrderStore
 import me.mpairwelauben.food.shared.OrderTracker
 import me.mpairwelauben.food.shared.PlaceOrderRequest
 import me.mpairwelauben.food.shared.PlaceResult
@@ -65,9 +65,10 @@ class ServerTest {
         backend: InMemoryFoodBackend = this@ServerTest.backend,
         ordersPerMinute: Int = 30,
         trustedProxyHops: Int? = null,
+        store: PostgresOrderStore? = null,
     ): FoodApi {
         application {
-            module(backend, simulateKitchen = false, sweepPayments = false, trustedProxyHops = trustedProxyHops, ordersPerMinute = ordersPerMinute)
+            module(backend, store, simulateKitchen = false, sweepPayments = false, trustedProxyHops = trustedProxyHops, ordersPerMinute = ordersPerMinute)
         }
         return FoodApi(createFoodHttpClient(client.engine), baseUrl = "")
     }
@@ -276,22 +277,38 @@ class ServerTest {
     }
 
     @Test
-    fun `health fails while a store call holds the backend, and recovers when it returns`() = testApplication {
-        val release = CompletableDeferred<Unit>()
-        val hanging = object : OrderStore by OrderStore.None {
-            override suspend fun update(order: Order) = release.await()
-        }
-        val backend = InMemoryFoodBackend(clock = { 1_000 }, newId = { "order-1" }, newToken = { "token-1" }, store = hanging)
-        val placed = api(backend).placeOrder(request)
-        assertEquals(HttpStatusCode.OK, client.get("/health").status)
+    fun `health stays ok while requests wait on a slow store, and fails once a store call outlives its timeouts`() {
+        val database = TestPostgres.newDatabase()
+        val time = TestTimeSource()
+        // A call may take 6 seconds for a connection and 10 for a reply, and health allows 10 more.
+        PostgresOrderStore(database, socketTimeout = 10.seconds, connectionTimeout = 6.seconds, time = time).use { store ->
+            val backend = InMemoryFoodBackend(
+                clock = { 1_000 }, newId = { "order-${++nextId}" }, newToken = { "token-${++nextToken}" }, hashToken = ::sha256Hex, store = store,
+            )
+            testApplication {
+                val api = api(backend, store = store)
+                val placed = api.placeOrder(request)
+                suspend fun health() = client.get("/health").status
 
-        coroutineScope {
-            launch(start = CoroutineStart.UNDISPATCHED) { backend.advance(placed.order.id, OrderStatus.PAID) }
-            assertEquals(HttpStatusCode.ServiceUnavailable, client.get("/health").status)
-            release.complete(Unit)
-        }
+                database.withRowsLocked { release ->
+                    coroutineScope {
+                        val paying = launch(Dispatchers.Default) { backend.advance(placed.order.id, OrderStatus.PAID) }
+                        database.awaitAStatementWaitingForALock()
+                        val reading = async { api.order(placed.order.id, placed.accessToken) }
 
-        assertEquals(HttpStatusCode.OK, client.get("/health").status)
+                        assertEquals(HttpStatusCode.OK, health(), "requests wait behind a slow call")
+                        time += 25.seconds
+                        assertEquals(HttpStatusCode.OK, health(), "the call is within its timeouts")
+                        time += 2.seconds
+                        assertEquals(HttpStatusCode.ServiceUnavailable, health(), "the call outlived its timeouts")
+                        release()
+                        paying.join()
+                        assertEquals(OrderStatus.PAID, reading.await().status, "the waiting request was served")
+                    }
+                }
+                assertEquals(HttpStatusCode.OK, health())
+            }
+        }
     }
 
     @Test

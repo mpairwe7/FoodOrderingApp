@@ -68,11 +68,13 @@ fun main() {
     LoggerFactory.getLogger("me.mpairwelauben.food.server").info(
         if (store == null) "DATABASE_URL is not set, so orders are kept in memory and lost when the server stops." else "Loaded ${restored.size} orders from Postgres.",
     )
-    embeddedServer(Netty, port = port, host = "0.0.0.0") { module(backend, trustedProxyHops = hops, restored = restored) }.start(wait = true)
+    embeddedServer(Netty, port = port, host = "0.0.0.0") { module(backend, store, trustedProxyHops = hops, restored = restored) }.start(wait = true)
 }
 
 fun Application.module(
     backend: InMemoryFoodBackend,
+    /** The database the backend writes to, if any. `/health` fails while one of its calls is stuck. */
+    store: PostgresOrderStore? = null,
     simulateKitchen: Boolean = true,
     sweepPayments: Boolean = true,
     /**
@@ -123,9 +125,9 @@ fun Application.module(
 
     routing {
         get("/health") {
-            // A store call that never returns holds the backend's lock and every order request waits behind it.
-            // Failing here lets the platform restart the server. 5 seconds is the pool's wait for a connection.
-            if (backend.isResponsive(timeoutMillis = 5_000)) call.respondText("ok") else call.respond(HttpStatusCode.ServiceUnavailable)
+            // A slow or unreachable database only makes requests wait or fail, and a restart wouldn't bring it back.
+            // A call stuck past its timeouts holds the backend's lock for good, and a restart frees it.
+            if (store?.isStuck() == true) call.respond(HttpStatusCode.ServiceUnavailable) else call.respondText("ok")
         }
 
         get("/menu") { call.respond(backend.menu()) }
