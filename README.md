@@ -22,7 +22,7 @@ flowchart LR
     end
     Repo -->|GET /menu, POST /orders| Server[Ktor server]
     Server -->|/orders/id/events WebSocket| Repo
-    Server --> Postgres[("Postgres such as Neon: orders, checkout keys, token hashes")]
+    Server --> Postgres[("Postgres such as Neon: orders, checkout key and token hashes")]
 ```
 
 **Paying can't charge twice.** Each checkout has an idempotency key saved in Room. Every attempt for that checkout sends the same key: automatic retries, and a second tap after the app was killed. If the first request reached the server but the reply was lost, the server recognises the key and returns the order it already made.
@@ -36,9 +36,10 @@ If a price changed since the menu was saved, or the server's delivery fee differ
 **Checkout says what the details are for.** A note under Pay says the number is used only for the payment request and the address only for delivery, that the restaurant keeps both with the order, and that the phone remembers them for next time.
 
 **Only the customer can read their order.** Placing an order returns a random access token to that client only. Reading the order or tracking it needs `Authorization: Bearer <token>`, and a wrong token looks exactly like an unknown order. An order id that leaks through a URL or a log reveals nothing.
-The server keeps only a hash of each token, so a copy of its database can't be used to track or cancel an order. A retry of the same checkout gets a new token, and every token issued for the order works.
+The server keeps only a hash of each token and of each checkout key. A copy of its database can't be used to track or cancel an order, or replayed to get a token for one. A retry of the same checkout gets a new token, and every token issued for the order works.
 
-**Orders survive a restart.** With `DATABASE_URL` set, the server writes each order, status change, checkout key and token hash to Postgres before anyone sees the change, and loads them all when it starts. If the write fails, the request fails and nothing changes, so the app's retry with the same key is safe. Run one server instance only, because each one keeps the orders in memory and locks them in its own process.
+**Orders survive a restart.** With `DATABASE_URL` set, the server writes each order, status change, checkout key and token hash to Postgres before anyone sees the change, and loads them all when it starts. If the write fails, the request fails and nothing changes, so the app's retry with the same key is safe. If the write landed but its reply was lost, the next request for that order or checkout reads the database and carries on from what it holds.
+Run one server instance only, because each one keeps the orders in memory and locks them in its own process. Deploy by stopping the old instance before starting the new one, such as with a `Recreate` strategy. A new instance loads the orders once, when it starts, so it wouldn't know an order the old one took after that.
 
 **The order status is a state machine.** `OrderFlow` lists which status may follow which (awaiting payment, paid, preparing, out for delivery, delivered, or payment failed or cancelled). Illegal jumps, such as delivered before paid, are refused on the server.
 
@@ -107,6 +108,7 @@ To check the number, send the server's first order request yourself, with no `X-
 
 Use the direct string, without `-pooler` in the host. This server is one long-running process with a pool of at most four connections, so Neon's pooler adds a hop and saves nothing. The pooled string also works. For another Postgres, `DATABASE_URL` can also be a `jdbc:postgresql://` URL.
 Neon suspends a database after 5 idle minutes. The server closes idle connections after about a minute so that the database can sleep, and the first request after that waits a few hundred milliseconds while it wakes. See [ADR-0010](docs/adr/ADR-0010-orders-stored-in-postgres.md).
+A database call that gets no reply fails after 30 seconds. `GET /health` answers 503 when the server's lock isn't free within 5 seconds, so point the platform's health check at it.
 
 ## Test it
 
@@ -120,7 +122,7 @@ On macOS, `./gradlew :shared:iosSimulatorArm64Test` runs the shared tests on the
 
 `ScreensTest` renders the menu, cart and order screens with Robolectric, with no emulator. It checks that controls stay on screen and readable at 200% text on a 320dp phone, that the layout uses a tablet's width, and that a screen reader gets names and states. The first run downloads an Android 15 image for Robolectric.
 
-`PostgresOrderStoreTest` runs the store against a real Postgres 18 that starts inside the test JVM, with no Docker. It restarts the backend on the same database and checks that orders, tokens, retries, the cap per number and payment expiry carry over, and that the database holds no token. The first run downloads the Postgres binaries.
+`PostgresOrderStoreTest` runs the store against a real Postgres 18 that starts inside the test JVM, with no Docker. It restarts the backend on the same database and checks that orders, tokens, retries, the cap per number and payment expiry carry over, and that the database holds no token or checkout key. One test waits 30 seconds for the database driver's socket timeout. The first run downloads the Postgres binaries.
 
 `SilentConnectionTest` runs the network engine the app is built with against a server that stops answering. It checks that tracking reports offline with pings on, and stays "live" with them off.
 
