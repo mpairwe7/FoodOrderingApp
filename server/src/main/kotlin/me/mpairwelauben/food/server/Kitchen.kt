@@ -1,5 +1,6 @@
 package me.mpairwelauben.food.server
 
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -8,6 +9,7 @@ import me.mpairwelauben.food.shared.InMemoryFoodBackend
 import me.mpairwelauben.food.shared.Order
 import me.mpairwelauben.food.shared.OrderFlow
 import me.mpairwelauben.food.shared.OrderStatus
+import org.slf4j.LoggerFactory
 
 /**
  * Stands in for the mobile-money provider and the restaurant in the demo. A real backend would receive
@@ -18,8 +20,15 @@ class Kitchen(
     private val scope: CoroutineScope,
     private val stepMillis: Long,
 ) {
-    /** Takes the order along the happy path from its current status, so an order restored after a restart carries on. */
+    private val log = LoggerFactory.getLogger(Kitchen::class.java)
+    private val cooking = ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * Takes the order along the happy path from its current status, so an order restored after a restart carries on.
+     * An order already handed over is left to that run, so a retried checkout sends no second payment prompt.
+     */
     fun cook(order: Order) {
+        if (!cooking.add(order.id)) return
         scope.launch {
             for (status in OrderFlow.steps.dropWhile { it != order.status }.drop(1)) {
                 delay(stepMillis)
@@ -46,6 +55,8 @@ class Kitchen(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                // The order holds the customer's number and address, so the log names only its id.
+                log.warn("Order {} couldn't move to {}, so the kitchen tries again in {} ms", id, to, stepMillis, e)
                 delay(stepMillis)
             }
         }

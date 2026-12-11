@@ -19,6 +19,7 @@ import io.ktor.server.testing.testApplication
 import java.net.Socket
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -44,12 +45,14 @@ import me.mpairwelauben.food.shared.OrderLine
 import me.mpairwelauben.food.shared.OrderProblem
 import me.mpairwelauben.food.shared.OrderRejected
 import me.mpairwelauben.food.shared.OrderStatus
+import me.mpairwelauben.food.shared.OrderStore
 import me.mpairwelauben.food.shared.OrderTracker
 import me.mpairwelauben.food.shared.PlaceOrderRequest
 import me.mpairwelauben.food.shared.PlaceResult
 import me.mpairwelauben.food.shared.PlacedOrder
 import me.mpairwelauben.food.shared.PriceQuote
 import me.mpairwelauben.food.shared.RequestedLine
+import me.mpairwelauben.food.shared.StoredOrder
 import me.mpairwelauben.food.shared.Tracking
 import me.mpairwelauben.food.shared.Ugx
 import me.mpairwelauben.food.shared.createFoodHttpClient
@@ -273,6 +276,33 @@ class ServerTest {
                     while (backend.order(placed.order.id, placed.accessToken)?.status != OrderStatus.DELIVERED) delay(10)
                 }
             }
+        }
+    }
+
+    @Test
+    fun `an order the server first learns of on its retry still goes to the kitchen`() = testApplication {
+        var saved: StoredOrder? = null
+        var lookups = 0
+        val lostReply = object : OrderStore by OrderStore.None {
+            override suspend fun insert(stored: StoredOrder) {
+                check(saved == null) { "checkout key taken" }
+                saved = stored
+                error("reply lost")
+            }
+
+            override suspend fun findByCheckout(keyHash: String) = saved.also { check(lookups++ > 0) { "database down" } }
+        }
+        val backend = InMemoryFoodBackend(
+            clock = { 1_000 }, newId = { "order-${++nextId}" }, newToken = { "token-${++nextToken}" }, hashToken = ::sha256Hex, store = lostReply,
+        )
+        application { module(backend, sweepPayments = false, kitchenStepMillis = 10) }
+        val api = FoodApi(createFoodHttpClient(client.engine), baseUrl = "")
+
+        assertFails { api.placeOrder(request) }
+        val retry = api.placeOrder(request)
+
+        withTimeout(10_000) {
+            while (backend.order(retry.order.id, retry.accessToken)?.status != OrderStatus.DELIVERED) delay(10)
         }
     }
 

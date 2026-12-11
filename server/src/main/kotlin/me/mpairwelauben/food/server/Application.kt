@@ -43,6 +43,7 @@ import me.mpairwelauben.food.shared.FoodJson
 import me.mpairwelauben.food.shared.InMemoryFoodBackend
 import me.mpairwelauben.food.shared.Order
 import me.mpairwelauben.food.shared.OrderProblem
+import me.mpairwelauben.food.shared.OrderStatus
 import me.mpairwelauben.food.shared.OrderStore
 import me.mpairwelauben.food.shared.PlaceOrderRequest
 import me.mpairwelauben.food.shared.PlaceResult
@@ -138,7 +139,8 @@ fun Application.module(
                 if (firstOrder.getAndSet(false)) log.info(forwardedForReport(call.request.forwardedFor().size, trustedProxyHops))
                 when (val result = backend.place(call.receive<PlaceOrderRequest>())) {
                     is PlaceResult.Placed -> {
-                        if (result.created && simulateKitchen) kitchen.cook(result.order)
+                        // A retry can be the first the server hears of an order whose insert landed unseen.
+                        if (simulateKitchen && result.order.status == OrderStatus.AWAITING_PAYMENT) kitchen.cook(result.order)
                         call.respond(
                             if (result.created) HttpStatusCode.Created else HttpStatusCode.OK,
                             PlacedOrder(result.order, result.accessToken),
