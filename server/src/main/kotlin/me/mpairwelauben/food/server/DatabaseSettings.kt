@@ -6,7 +6,7 @@ import java.net.URLDecoder
 
 /** Where the orders database is, in the form pgJDBC takes: a `jdbc:postgresql://` URL, with the credentials apart. */
 data class DatabaseSettings(val jdbcUrl: String, val user: String?, val password: String?) {
-    override fun toString() = "DatabaseSettings(jdbcUrl=$jdbcUrl, user=$user)"
+    override fun toString() = "DatabaseSettings(jdbcUrl=${jdbcUrl.replace(passwordParameter, "$1***")}, user=$user)"
 
     companion object {
         /**
@@ -38,5 +38,8 @@ data class DatabaseSettings(val jdbcUrl: String, val user: String?, val password
 
         // URLDecoder is for form data and would turn a '+' in a password into a space.
         private fun percentDecode(text: String) = URLDecoder.decode(text.replace("+", "%2B"), Charsets.UTF_8)
+
+        // Also matches sslpassword, the key's password.
+        private val passwordParameter = Regex("(password=)[^&]*", RegexOption.IGNORE_CASE)
     }
 }

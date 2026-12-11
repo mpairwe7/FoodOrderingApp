@@ -44,5 +44,6 @@ class DatabaseSettingsTest {
         assertFalse("secret" in notPostgres.message.orEmpty())
         assertFalse("sec ret" in malformed.message.orEmpty() || "sec ret" in malformed.cause?.message.orEmpty())
         assertFalse("secret" in DatabaseSettings("jdbc:postgresql://db/orders", "app", "secret").toString())
+        assertFalse("secret" in DatabaseSettings.parse("jdbc:postgresql://db/orders?user=app&password=secret&sslpassword=secret2").toString())
     }
 }
