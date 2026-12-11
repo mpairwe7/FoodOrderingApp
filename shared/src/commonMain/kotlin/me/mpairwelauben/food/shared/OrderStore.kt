@@ -4,7 +4,7 @@ package me.mpairwelauben.food.shared
 interface OrderStore {
     suspend fun load(): List<StoredOrder>
 
-    /** A new order with its token hash and checkout key. */
+    /** A new order with its token hash and checkout key hash. */
     suspend fun insert(stored: StoredOrder)
 
     /** The hash of another token issued for an order, by a retry of its checkout. */
@@ -22,5 +22,8 @@ interface OrderStore {
     }
 }
 
-/** An order with what the backend needs to answer for it after a restart. It holds no token, only their hashes. */
-data class StoredOrder(val order: Order, val tokenHashes: Set<String>, val idempotencyKey: String, val fingerprint: String)
+/**
+ * An order with what the backend needs to answer for it after a restart. It holds no token and no checkout key,
+ * only their hashes, so a copy of the store can't be replayed into a token.
+ */
+data class StoredOrder(val order: Order, val tokenHashes: Set<String>, val idempotencyKeyHash: String, val fingerprint: String)

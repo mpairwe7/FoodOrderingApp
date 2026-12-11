@@ -7,8 +7,11 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
+import me.mpairwelauben.food.shared.FoodJson
 import me.mpairwelauben.food.shared.InMemoryFoodBackend
 import me.mpairwelauben.food.shared.Order
 import me.mpairwelauben.food.shared.OrderLine
@@ -31,7 +34,7 @@ class PostgresOrderStoreTest {
         "order-1", listOf(OrderLine("rolex", "Rolex", 2, Ugx(4_000))), Ugx(8_000), Ugx(3_000), "+256772123456", "Plot 12, Ntinda",
         OrderStatus.AWAITING_PAYMENT, updatedAt = 1_000, payBy = 301_000,
     )
-    private val stored = StoredOrder(order, setOf("hash-1"), "checkout-1", "rolexx2|+256772123456|Plot 12, Ntinda")
+    private val stored = StoredOrder(order, setOf("hash-1"), "key-hash-1", "rolexx2|+256772123456|Plot 12, Ntinda")
 
     private fun request(key: String = "checkout-1") = PlaceOrderRequest(key, listOf(RequestedLine("rolex", 2)), "0772 123 456", "Plot 12, Ntinda")
 
@@ -49,6 +52,13 @@ class PostgresOrderStoreTest {
 
     private fun storedOrders() = PostgresOrderStore(database).use { runBlocking { it.load() } }
 
+    private fun <T> sql(query: String, read: (java.sql.ResultSet) -> T): T = DriverManager.getConnection(database.jdbcUrl).use { connection ->
+        connection.createStatement().use { statement -> statement.executeQuery(query).use(read) }
+    }
+
+    /** Every row of the table, each as Postgres prints the whole row. */
+    private fun rows(): List<String> = sql("SELECT o::text FROM orders o") { buildList { while (it.next()) add(it.getString(1)) } }
+
     @Test
     fun `an order is inserted, loaded and updated`() = runBlocking<Unit> {
         val paid = order.copy(status = OrderStatus.PAID, updatedAt = 2_000, version = 1)
@@ -59,7 +69,7 @@ class PostgresOrderStoreTest {
             store.addTokenHash(order.id, "hash-2")
         }
 
-        assertEquals(listOf(StoredOrder(paid, setOf("hash-1", "hash-2"), "checkout-1", stored.fingerprint)), storedOrders())
+        assertEquals(listOf(StoredOrder(paid, setOf("hash-1", "hash-2"), "key-hash-1", stored.fingerprint)), storedOrders())
     }
 
     @Test
@@ -126,6 +136,41 @@ class PostgresOrderStoreTest {
         for (token in tokens) {
             assertTrue(sha256Hex(token) in row, "the row holds the token's hash")
             assertFalse(token in row, "the row holds token $token")
+        }
+    }
+
+    @Test
+    fun `the database holds no checkout key a client sent`() = runBlocking<Unit> {
+        val keys = listOf("checkout-5f0c1e", "checkout-9a7d42")
+        afterStart { backend -> keys.forEach { backend.placed(request(key = it)) } }
+
+        val rows = rows()
+
+        assertEquals(2, rows.size)
+        for (key in keys) {
+            assertTrue(rows.none { key in it }, "a row holds key $key")
+            assertTrue(rows.any { sha256Hex(key) in it }, "a row holds the key's hash")
+        }
+    }
+
+    @Test
+    fun `a checkout replayed from a stored row is not taken for its retry, and gets no token for its order`() = runBlocking<Unit> {
+        val placed = afterStart { backend -> backend.placed() }
+        val (keyHash, fingerprint, body) = sql("SELECT idempotency_key_hash, fingerprint, body FROM orders") {
+            it.next()
+            Triple(it.getString(1), it.getString(2), FoodJson.decodeFromString(Order.serializer(), it.getString(3)))
+        }
+
+        afterStart { backend ->
+            for (key in listOf(keyHash, fingerprint, body.id)) {
+                val replay = PlaceOrderRequest(key, body.lines.map { RequestedLine(it.itemId, it.quantity) }, body.payer, body.deliveryAddress)
+                val answer = backend.place(replay)
+
+                if (answer is PlaceResult.Placed) {
+                    assertNotEquals(placed.order.id, answer.order.id, "replayed with $key")
+                    assertNull(backend.order(placed.order.id, answer.accessToken), "replayed with $key")
+                }
+            }
         }
     }
 

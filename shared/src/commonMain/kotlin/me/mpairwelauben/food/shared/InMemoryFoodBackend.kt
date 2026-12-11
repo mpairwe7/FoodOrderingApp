@@ -33,7 +33,8 @@ sealed interface CancelResult {
  *
  * Every change is written to [store] first, under the same lock. If that write fails, nothing changes here and the
  * exception reaches the caller, so a retry with the same idempotency key is safe. Call [restore] once, before serving.
- * Access tokens are kept only as [hashToken] of the token, so reading the store doesn't let anyone act as the customer.
+ * Access tokens and checkout keys are kept only as [hashToken] of them, so reading the store doesn't let anyone act as
+ * the customer.
  */
 class InMemoryFoodBackend(
     private val menu: List<MenuItem> = SampleMenu.items,
@@ -49,7 +50,7 @@ class InMemoryFoodBackend(
     private val menuById = menu.associateBy { it.id }
     private val orders = mutableMapOf<String, Order>()
     private val tokenHashes = mutableMapOf<String, MutableSet<String>>() // order id -> hashes of the tokens issued for it
-    private val checkouts = mutableMapOf<String, Pair<String, String>>() // key -> (request fingerprint, order id)
+    private val checkouts = mutableMapOf<String, Pair<String, String>>() // key hash -> (request fingerprint, order id)
     private val live = mutableMapOf<String, MutableStateFlow<Order>>() // order id -> its latest state
 
     fun menu() = MenuResponse(menu, SampleMenu.UPDATED_AT)
@@ -90,12 +91,15 @@ class InMemoryFoodBackend(
     }
 
     suspend fun place(request: PlaceOrderRequest): PlaceResult = mutex.withLock {
+        val keyHash = hashToken(request.idempotencyKey)
         val address = DeliveryAddress.parse(request.deliveryAddress)
+        // Stored with each order. Changing the formula needs a data migration: otherwise a retry across the deploy
+        // gets 409, the app starts a fresh checkout, and an order whose reply was lost is placed a second time.
         val fingerprint = request.lines.sortedBy { it.itemId }.joinToString { "${it.itemId}x${it.quantity}" } +
             "|" + (MobileMoneyNumber.parse(request.payerPhone)?.e164 ?: request.payerPhone) +
             "|" + (address?.value ?: request.deliveryAddress)
 
-        checkouts[request.idempotencyKey]?.let { (seenFingerprint, orderId) ->
+        checkouts[keyHash]?.let { (seenFingerprint, orderId) ->
             return@withLock if (seenFingerprint == fingerprint) {
                 val order = current(orderId)!!
                 val token = newToken()
@@ -149,7 +153,7 @@ class InMemoryFoodBackend(
         )
 
         val token = newToken()
-        val stored = StoredOrder(order, setOf(hashToken(token)), request.idempotencyKey, fingerprint)
+        val stored = StoredOrder(order, setOf(hashToken(token)), keyHash, fingerprint)
         store.insert(stored)
         remember(stored)
         PlaceResult.Placed(order, token, created = true)
@@ -185,7 +189,7 @@ class InMemoryFoodBackend(
         val order = stored.order
         orders[order.id] = order
         tokenHashes[order.id] = stored.tokenHashes.toMutableSet()
-        checkouts[stored.idempotencyKey] = stored.fingerprint to order.id
+        checkouts[stored.idempotencyKeyHash] = stored.fingerprint to order.id
         live[order.id] = MutableStateFlow(order)
     }
 

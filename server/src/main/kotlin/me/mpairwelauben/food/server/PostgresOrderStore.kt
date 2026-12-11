@@ -40,7 +40,7 @@ class PostgresOrderStore(settings: DatabaseSettings) : OrderStore, AutoCloseable
                     CREATE TABLE IF NOT EXISTS orders (
                         id text PRIMARY KEY,
                         token_hashes text[] NOT NULL,
-                        idempotency_key text NOT NULL UNIQUE,
+                        idempotency_key_hash text NOT NULL UNIQUE,
                         fingerprint text NOT NULL,
                         payer text NOT NULL,
                         status text NOT NULL,
@@ -58,7 +58,7 @@ class PostgresOrderStore(settings: DatabaseSettings) : OrderStore, AutoCloseable
     // shortcut: loads every order ever placed. Load only recent and unfinished ones, and read the rest on demand,
     // once the table outgrows the server's memory.
     override suspend fun load(): List<StoredOrder> = withConnection { connection ->
-        connection.prepareStatement("SELECT body, token_hashes, idempotency_key, fingerprint FROM orders").use { statement ->
+        connection.prepareStatement("SELECT body, token_hashes, idempotency_key_hash, fingerprint FROM orders").use { statement ->
             statement.executeQuery().use { rows ->
                 buildList {
                     while (rows.next()) {
@@ -75,10 +75,10 @@ class PostgresOrderStore(settings: DatabaseSettings) : OrderStore, AutoCloseable
         val order = stored.order
         change(
             """
-            INSERT INTO orders (id, token_hashes, idempotency_key, fingerprint, payer, status, version, updated_at, pay_by, body)
+            INSERT INTO orders (id, token_hashes, idempotency_key_hash, fingerprint, payer, status, version, updated_at, pay_by, body)
             VALUES (?, ?::text[], ?, ?, ?, ?, ?, ?, ?, ?::jsonb)
             """.trimIndent(),
-            order.id, stored.tokenHashes.toTypedArray(), stored.idempotencyKey, stored.fingerprint, order.payer,
+            order.id, stored.tokenHashes.toTypedArray(), stored.idempotencyKeyHash, stored.fingerprint, order.payer,
             order.status.name, order.version, order.updatedAt, order.payBy, FoodJson.encodeToString(Order.serializer(), order),
         )
     }
