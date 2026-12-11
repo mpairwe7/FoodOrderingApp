@@ -133,7 +133,7 @@ abstract class FoodDao {
     @Query("SELECT * FROM orders WHERE id = :id")
     abstract suspend fun order(id: String): OrderEntity?
 
-    /** Returns how many rows changed, which is 0 when the order was never saved. */
+    /** Returns the number of rows changed. It is 0 when the order was never saved. */
     @Query("UPDATE orders SET refused = 1 WHERE id = :id")
     abstract suspend fun markRefused(id: String): Int
 

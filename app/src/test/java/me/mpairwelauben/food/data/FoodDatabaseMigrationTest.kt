@@ -15,8 +15,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * Upgrades a database written by each released version, with rows in it, and checks the result against the schema
- * Room exported for the new version. Runs on the JVM; the schemas reach the test as assets.
+ * Upgrades a database written by each earlier version, with rows in it, and checks the result against the schema
+ * Room exported for the new version. It runs on the JVM, and the schemas reach the test as assets.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])

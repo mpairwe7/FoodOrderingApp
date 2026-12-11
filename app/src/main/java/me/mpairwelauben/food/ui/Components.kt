@@ -40,7 +40,7 @@ fun timeWithDate(millis: Long): String {
     return DateUtils.formatDateTime(LocalContext.current, millis, DateUtils.FORMAT_SHOW_TIME or day)
 }
 
-/** Opens the dialler with the number filled in, which needs no call permission. Shows nothing when [phone] is blank. */
+/** Opens the dialler with the number filled in, so the app needs no call permission. Shows nothing when [phone] is blank. */
 @Composable
 fun CallRestaurantButton(phone: String, modifier: Modifier = Modifier) {
     if (phone.isBlank()) return

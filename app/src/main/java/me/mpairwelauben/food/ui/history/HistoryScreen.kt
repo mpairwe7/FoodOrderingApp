@@ -92,7 +92,7 @@ fun HistoryScreen(
 private fun Receipt(order: SavedOrder, onTrackOrder: (orderId: String, accessToken: String) -> Unit) {
     val reference = order.id.take(8).uppercase()
     Card(Modifier.readingWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        // One stop for a screen reader: the whole receipt is read together, and Track stays a control of its own.
+        // A screen reader reads the whole receipt as one stop. Track stays a control of its own.
         Column(Modifier.padding(16.dp).semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 stringResource(R.string.order_reference, reference),

@@ -51,7 +51,7 @@ android {
     }
 
     // MigrationTestHelper reads each exported schema from assets. Robolectric sees only the variant's assets, not the
-    // test source set's, so the schemas ride in the debug APK. Release builds never include them.
+    // test source set's, so the debug APK carries the schemas. Release builds never include them.
     sourceSets["debug"].assets.srcDir("$projectDir/schemas")
 }
 
