@@ -34,8 +34,8 @@ Chosen option: "Treat a refusal as final, send pings from both ends, and track t
 * Good, because "Live updates" stops being shown 15 to 30 seconds after the network drops, instead of never.
 * Good, because the banner and the order screen share one code path.
 * Bad, because the menu holds a socket open while an order is in progress and the menu is on screen. It closes 5 seconds after the menu goes away.
-* Bad, because the refusal is remembered only while the app runs. After a restart the banner shows that order again until the server refuses it once more. Remembering it needs a new column and a tested migration (FOOD-14).
-* Bad, because a refusal that arrives while the customer is on the menu removes the banner without a message. Order history, where such an order could be listed, is on the roadmap as FOOD-38.
+* Bad, because the refusal was at first remembered only while the app ran. After a restart the banner showed that order again until the server refused it once more. Since [ADR-0011](ADR-0011-order-history-and-tested-migrations.md) the phone saves the refusal with the order, and keeps it in memory only when that write fails.
+* Bad, because a refusal that arrives while the customer is on the menu removes the banner without a message. Since [ADR-0011](ADR-0011-order-history-and-tested-migrations.md) the order history lists that order and says the restaurant can't find it.
 
 ## Confirmation
 

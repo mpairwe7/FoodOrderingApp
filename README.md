@@ -18,7 +18,7 @@ flowchart LR
         VM --> UC[PlaceOrderUseCase]
         VM --> Repo[Repositories]
         UC --> Repo
-        Repo --> Room[(Room: menu, cart, checkout key)]
+        Repo --> Room[(Room: menu, cart, checkout key, orders)]
     end
     Repo -->|GET /menu, POST /orders| Server[Ktor server]
     Server -->|/orders/id/events WebSocket| Repo
@@ -45,7 +45,10 @@ Run one server instance only, because each one keeps the orders in memory and lo
 
 **Tracking is live and misses nothing.** The order screen opens a WebSocket for that one order, and so does the menu while an order is in progress, so the "Your order" banner never shows an old status. The server sends the current status on every connect, then each newer one, so a reconnect after a network drop catches up without polling. The server keeps only each order's latest state, so a slow connection skips straight to the newest status instead of falling behind, and a burst of changes to other orders can't push this one's final status out. Each order carries a version that only goes up. The screen and the copy saved on the phone accept only a newer version, so a late reply can't take an order back from delivered to paid. The socket closes when the order is finished, and 5 seconds after the screen goes away.
 Both ends send a ping every 15 seconds. A connection that died without a goodbye shows as offline within 30 seconds and reconnects, instead of claiming to be live.
-If the server no longer knows the order, tracking stops, the screen says so and shows a reference to quote, and the phone stops offering to reopen it.
+If the server no longer knows the order, tracking stops, the screen says so and shows a reference to quote, and the phone stops offering to reopen it. The phone saves the refusal with the order, so the menu doesn't offer the order again after a restart.
+
+**Every order is kept as a receipt.** "Your orders", in the menu's top bar, lists each order placed from this phone, newest first. A receipt shows the reference, when the order was placed, its status, each dish with its price, the delivery fee and the total. An order still in progress has a Track button. An order the server no longer knows asks the customer to quote its reference if money left their account. An order saved by an earlier version of the app shows only its total.
+When the build sets a restaurant phone number, the order history and an order the server can't find offer "Call the restaurant on" that number. The button opens the phone's dialler with the number filled in, so the app needs no call permission. The repository sets no number, so the button stays hidden until you set `restaurantPhone`.
 
 **A stranger's number gets a limited number of prompts.** The server sends a number at most three payment requests per payment window. Cancelling or paying one doesn't buy another.
 Once you set `TRUSTED_PROXY_HOPS`, the server also accepts at most 30 order requests a minute from one client address and answers the rest with `429`. An IPv6 client counts as its whole /64, and a port after an address is ignored. The app then asks the customer to wait a minute and keeps the checkout key. Unset, this limit is off, because behind a proxy every customer would share the proxy's address.
@@ -60,12 +63,14 @@ Once you set `TRUSTED_PROXY_HOPS`, the server also accepts at most 30 order requ
 
 | Concept | Where |
 |---|---|
-| Jetpack Compose, Material 3, accessibility | `app/.../ui/menu`, `ui/cart`, `ui/order` (named controls, spoken step states, live regions for status and errors, autofill purposes on the checkout fields) |
+| Jetpack Compose, Material 3, accessibility | `app/.../ui/menu`, `ui/cart`, `ui/order`, `ui/history` (named controls, spoken step states, live regions for status and errors, autofill purposes on the checkout fields) |
 | Adaptive layout and insets | `app/.../ui/Layout.kt` (system bars and camera cutout, reading width), the adaptive grid in `MenuScreen` |
 | Type-safe Navigation Compose | `app/.../ui/FoodNavHost.kt`, with the order id as a typed route argument |
-| MVVM | `MenuViewModel`, `CartViewModel`, `OrderViewModel`, each exposing one `StateFlow` |
+| MVVM | `MenuViewModel`, `CartViewModel`, `OrderViewModel`, `HistoryViewModel`, each exposing one `StateFlow` |
 | Clean Architecture | `app/.../domain` (interfaces and `PlaceOrderUseCase`), `app/.../data` (Room and network implementations) |
 | Offline-first cache | `CachedMenuRepository`, `RoomCartRepository` |
+| Order history and receipts | `RemoteOrderRepository.history`, `app/.../ui/history`, and the call button in `app/.../ui/Components.kt` |
+| Room migrations | `MIGRATION_1_2` and `MIGRATION_2_3` in `FoodDatabase.kt`, the exported schemas in `app/schemas`, `FoodDatabaseMigrationTest` |
 | Retries and idempotency | `PlaceOrderUseCase`, `InMemoryFoodBackend.place` |
 | Server storage | `OrderStore` (shared), `PostgresOrderStore` and `DatabaseSettings` (server) |
 | Access control | Per-order bearer tokens in `InMemoryFoodBackend.order` and the server routes |
@@ -88,6 +93,7 @@ You need JDK 17 and the Android SDK (API 36).
 ```
 
 The emulator reaches your computer at `10.0.2.2`, the default. For a phone on the same network, pass `-PfoodApiUrl=http://<your-computer>:8080` and add that address to `network_security_config.xml`.
+To show customers a number to call, pass `-PrestaurantPhone=<number>`, or set `restaurantPhone=<number>` in `~/.gradle/gradle.properties`. The number may hold digits, spaces, `+`, `-` and brackets, and the build stops on any other character. Quote it on the command line if it has spaces. Without it, the app shows no call button.
 
 The demo server confirms payments after a few seconds. A number ending in `000` (for example `0772 123 000`) declines, and one ending in `999` never answers, so the request expires after `PAYMENT_WINDOW_SECONDS` (300 by default). That way you can see both failure paths.
 Without `DATABASE_URL`, it keeps orders in memory and says so when it starts, so restarting it clears them. Set `DATABASE_URL` to a Postgres connection string to keep them, as in [Keep orders in Neon](#keep-orders-in-neon).
@@ -120,7 +126,9 @@ On macOS, `./gradlew :shared:iosSimulatorArm64Test` runs the shared tests on the
 
 `PlaceOrderUseCaseTest` runs checkout against the real backend logic with a network that can fail before sending or lose the reply. It checks that a lost reply charges once, that an unreachable server keeps the cart and key, and that a changed cart starts a fresh checkout. It also checks that a changed price updates the cart and the next tap orders once, that a server with a different delivery fee is paid its own total on the next tap, and that a `429` stops at once and keeps the key.
 
-`ScreensTest` renders the menu, cart and order screens with Robolectric, with no emulator. It checks that controls stay on screen and readable at 200% text on a 320dp phone, that the layout uses a tablet's width, and that a screen reader gets names and states. The first run downloads an Android 15 image for Robolectric.
+`ScreensTest` renders the menu, cart, order and order history screens with Robolectric, with no emulator. It checks that controls stay on screen and readable at 200% text on a 320dp phone, that the layout uses a tablet's width, and that a screen reader gets names and states. The first run downloads an Android 15 image for Robolectric.
+
+`FoodDatabaseMigrationTest` writes rows into a database from each earlier version of the app, migrates it, and reads the rows back. It checks every result against the schema Room exported to `app/schemas`, and opens old databases through the app's own builder. It runs with Robolectric too, so the debug build carries the schemas as assets.
 
 `PostgresOrderStoreTest` runs the store against a real Postgres 18 that starts inside the test JVM, with no Docker. It restarts the backend on the same database and checks that orders, tokens, retries, the cap per number and payment expiry carry over, and that the database holds no token or checkout key. One test waits 30 seconds for the database driver's socket timeout. The first run downloads the Postgres binaries.
 
