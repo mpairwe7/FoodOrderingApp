@@ -2,6 +2,8 @@ package me.mpairwelauben.food.server
 
 import java.sql.DriverManager
 import java.sql.SQLException
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -58,6 +60,17 @@ class PostgresOrderStoreTest {
 
     /** Every row of the table, each as Postgres prints the whole row. */
     private fun rows(): List<String> = sql("SELECT o::text FROM orders o") { buildList { while (it.next()) add(it.getString(1)) } }
+
+    /** Holds every row locked from another connection while [block] runs, so a statement that changes one waits. */
+    private suspend fun <T> withRowsLocked(block: suspend (release: () -> Unit) -> T): T = DriverManager.getConnection(database.jdbcUrl).use { locker ->
+        locker.autoCommit = false
+        locker.createStatement().use { it.execute("SELECT 1 FROM orders FOR UPDATE") }
+        try {
+            block(locker::rollback)
+        } finally {
+            locker.rollback()
+        }
+    }
 
     @Test
     fun `an order is inserted, loaded and updated`() = runBlocking<Unit> {
@@ -171,6 +184,26 @@ class PostgresOrderStoreTest {
                     assertNull(backend.order(placed.order.id, answer.accessToken), "replayed with $key")
                 }
             }
+        }
+    }
+
+    @Test
+    fun `a statement the database never answers fails after the socket timeout`() = runBlocking<Unit> {
+        PostgresOrderStore(database).use { store ->
+            store.insert(stored)
+            val started = System.nanoTime()
+            withRowsLocked { release ->
+                // Without a socket timeout the update would wait until this lets the lock go, and then succeed.
+                val timer = Executors.newSingleThreadScheduledExecutor()
+                timer.schedule(Runnable { release() }, 45, TimeUnit.SECONDS)
+                try {
+                    assertFailsWith<SQLException> { store.update(order.copy(status = OrderStatus.PAID, version = 1)) }
+                } finally {
+                    timer.shutdownNow()
+                }
+            }
+            val waited = (System.nanoTime() - started) / 1_000_000_000.0
+            assertTrue(waited in 29.0..44.0, "waited $waited seconds")
         }
     }
 

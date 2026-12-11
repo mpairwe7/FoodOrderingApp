@@ -121,7 +121,11 @@ fun Application.module(
     }
 
     routing {
-        get("/health") { call.respondText("ok") }
+        get("/health") {
+            // A store call that never returns holds the backend's lock and every order request waits behind it.
+            // Failing here lets the platform restart the server. 5 seconds is the pool's wait for a connection.
+            if (backend.isResponsive(timeoutMillis = 5_000)) call.respondText("ok") else call.respond(HttpStatusCode.ServiceUnavailable)
+        }
 
         get("/menu") { call.respond(backend.menu()) }
 

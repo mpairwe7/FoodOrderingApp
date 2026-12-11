@@ -22,6 +22,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.filterIsInstance
@@ -34,10 +36,12 @@ import me.mpairwelauben.food.shared.ConnectionState
 import me.mpairwelauben.food.shared.FoodApi
 import me.mpairwelauben.food.shared.FoodJson
 import me.mpairwelauben.food.shared.InMemoryFoodBackend
+import me.mpairwelauben.food.shared.Order
 import me.mpairwelauben.food.shared.OrderLine
 import me.mpairwelauben.food.shared.OrderProblem
 import me.mpairwelauben.food.shared.OrderRejected
 import me.mpairwelauben.food.shared.OrderStatus
+import me.mpairwelauben.food.shared.OrderStore
 import me.mpairwelauben.food.shared.OrderTracker
 import me.mpairwelauben.food.shared.PlaceOrderRequest
 import me.mpairwelauben.food.shared.PlacedOrder
@@ -245,6 +249,25 @@ class ServerTest {
         PostgresOrderStore(database).use { store ->
             testApplication { assertEquals(placed.order, api(backendOn(store).also { it.restore() }).order(placed.order.id, placed.accessToken)) }
         }
+    }
+
+    @Test
+    fun `health fails while a store call holds the backend, and recovers when it returns`() = testApplication {
+        val release = CompletableDeferred<Unit>()
+        val hanging = object : OrderStore by OrderStore.None {
+            override suspend fun update(order: Order) = release.await()
+        }
+        val backend = InMemoryFoodBackend(clock = { 1_000 }, newId = { "order-1" }, newToken = { "token-1" }, store = hanging)
+        val placed = api(backend).placeOrder(request)
+        assertEquals(HttpStatusCode.OK, client.get("/health").status)
+
+        coroutineScope {
+            launch(start = CoroutineStart.UNDISPATCHED) { backend.advance(placed.order.id, OrderStatus.PAID) }
+            assertEquals(HttpStatusCode.ServiceUnavailable, client.get("/health").status)
+            release.complete(Unit)
+        }
+
+        assertEquals(HttpStatusCode.OK, client.get("/health").status)
     }
 
     @Test
