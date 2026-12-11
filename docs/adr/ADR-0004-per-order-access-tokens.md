@@ -20,7 +20,8 @@ Order ids are random UUIDs, but ids end up in URLs, logs and screenshots, so kno
 ## Decision Outcome
 
 Chosen option: "A random access token per order, returned only to the client that placed it".
-`POST /orders` returns `PlacedOrder(order, accessToken)`. A retry with the same idempotency key returns the same token.
+`POST /orders` returns `PlacedOrder(order, accessToken)`. The token is a random UUID. The server keeps only its SHA-256 hash, in memory and in the database, so reading the data doesn't let anyone act as the customer ([ADR-0010](ADR-0010-orders-stored-in-postgres.md)).
+A retry with the same idempotency key can't get the first token back from a hash, so it gets a new one. Every token issued for the order keeps working.
 `GET /orders/{id}` and `/orders/{id}/events` require `Authorization: Bearer <token>`.
 A missing or wrong token gets the same answer as an unknown order (`404`, or the socket is refused), so the server doesn't confirm that an id exists.
 The app passes the token to the order screen as a navigation argument, and keeps it nowhere else.
@@ -28,9 +29,11 @@ The app passes the token to the order screen as a navigation argument, and keeps
 ### Consequences
 
 * Good, because an order id alone reveals nothing, without adding accounts to a guest checkout.
-* Good, because idempotent retries still work: the retry gets the token back.
+* Good, because idempotent retries still work. The retry gets a token that works, even when the first reply was lost.
+* Neutral, because an order can have several valid tokens, one for each retry of its checkout. Getting another needs the checkout's random key and the same items, payer and address.
 * Bad, because a customer who reinstalls the app can't reopen an old order. Accounts would solve that if order history were needed.
 
 ## Confirmation
 
 `InMemoryFoodBackendTest.ordersAreOnlyReadableWithTheirToken` and `ServerTest` (an order can only be read with its access token) cover the rule. `ServerTest` also tracks an order over the WebSocket with its token.
+`InMemoryFoodBackendTest.retryWithTheSameKeyReturnsTheFirstOrder` and `ServerTest` check that a retry's token and the first token both work. `PostgresOrderStoreTest` checks that the stored row holds each token's hash and no token, and that tokens issued before a restart work after it.

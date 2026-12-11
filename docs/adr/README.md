@@ -13,3 +13,4 @@ Each record follows [MADR 4.0](https://adr.github.io/madr/).
 | [ADR-0007](ADR-0007-tracking-ends-on-refusal-and-detects-dead-connections.md) | Tracking ends when the server refuses the order, and notices dead connections | Accepted |
 | [ADR-0008](ADR-0008-screen-tests-on-the-jvm.md) | Screen tests run on the JVM with Robolectric | Accepted |
 | [ADR-0009](ADR-0009-refusal-codes-and-confirmed-totals.md) | Refusals carry a code, and the server refuses a total the customer didn't see | Accepted |
+| [ADR-0010](ADR-0010-orders-stored-in-postgres.md) | Orders are kept in Postgres, such as Neon, and access tokens only as hashes | Accepted |

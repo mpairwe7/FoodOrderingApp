@@ -7,7 +7,7 @@ Browse the menu, even offline. Fill a cart that survives app restarts. Pay with 
 |---|---|
 | `shared` | Kotlin Multiplatform core (JVM and iOS): money, cart and pricing rules, phone-number parsing, the order state machine, the API and WebSocket clients, and the restaurant backend logic |
 | `app` | Android app: Jetpack Compose, type-safe Navigation, MVVM with Clean Architecture use cases, Room |
-| `server` | Ktor server: menu and order REST endpoints, a WebSocket per order, and a simulated payment and kitchen |
+| `server` | Ktor server: menu and order REST endpoints, a WebSocket per order, a simulated payment and kitchen, and orders kept in Postgres when one is configured |
 
 ## How it works
 
@@ -22,6 +22,7 @@ flowchart LR
     end
     Repo -->|GET /menu, POST /orders| Server[Ktor server]
     Server -->|/orders/id/events WebSocket| Repo
+    Server --> Postgres[("Postgres such as Neon: orders, checkout keys, token hashes")]
 ```
 
 **Paying can't charge twice.** Each checkout has an idempotency key saved in Room. Every attempt for that checkout sends the same key: automatic retries, and a second tap after the app was killed. If the first request reached the server but the reply was lost, the server recognises the key and returns the order it already made.
@@ -35,6 +36,9 @@ If a price changed since the menu was saved, the server refuses the order before
 **Checkout says what the details are for.** A note under Pay says the number is used only for the payment request and the address only for delivery, that the restaurant keeps both with the order, and that the phone remembers them for next time.
 
 **Only the customer can read their order.** Placing an order returns a random access token to that client only. Reading the order or tracking it needs `Authorization: Bearer <token>`, and a wrong token looks exactly like an unknown order. An order id that leaks through a URL or a log reveals nothing.
+The server keeps only a hash of each token, so a copy of its database can't be used to track or cancel an order. A retry of the same checkout gets a new token, and every token issued for the order works.
+
+**Orders survive a restart.** With `DATABASE_URL` set, the server writes each order, status change, checkout key and token hash to Postgres before anyone sees the change, and loads them all when it starts. If the write fails, the request fails and nothing changes, so the app's retry with the same key is safe. Run one server instance only, because each one keeps the orders in memory and locks them in its own process.
 
 **The order status is a state machine.** `OrderFlow` lists which status may follow which (awaiting payment, paid, preparing, out for delivery, delivered, or payment failed or cancelled). Illegal jumps, such as delivered before paid, are refused on the server.
 
@@ -62,6 +66,7 @@ Once you set `TRUSTED_PROXY_HOPS`, the server also accepts at most 30 order requ
 | Clean Architecture | `app/.../domain` (interfaces and `PlaceOrderUseCase`), `app/.../data` (Room and network implementations) |
 | Offline-first cache | `CachedMenuRepository`, `RoomCartRepository` |
 | Retries and idempotency | `PlaceOrderUseCase`, `InMemoryFoodBackend.place` |
+| Server storage | `OrderStore` (shared), `PostgresOrderStore` and `DatabaseSettings` (server) |
 | Access control | Per-order bearer tokens in `InMemoryFoodBackend.order` and the server routes |
 | REST and WebSockets | `shared/.../FoodApi.kt`, `shared/.../OrderTracker.kt`, `server/.../Application.kt` |
 | Mobile money | `MobileMoneyNumber` (MTN and Airtel Uganda prefixes), payment prompt flow, failure path |
@@ -84,8 +89,23 @@ You need JDK 17 and the Android SDK (API 36).
 The emulator reaches your computer at `10.0.2.2`, the default. For a phone on the same network, pass `-PfoodApiUrl=http://<your-computer>:8080` and add that address to `network_security_config.xml`.
 
 The demo server confirms payments after a few seconds. A number ending in `000` (for example `0772 123 000`) declines, and one ending in `999` never answers, so the request expires after `PAYMENT_WINDOW_SECONDS` (300 by default). That way you can see both failure paths.
-It keeps everything in memory, so restarting it clears orders.
+Without `DATABASE_URL`, it keeps orders in memory and says so when it starts, so restarting it clears them. Set `DATABASE_URL` to a Postgres connection string to keep them, as in [Keep orders in Neon](#keep-orders-in-neon).
 Set `TRUSTED_PROXY_HOPS` to the number of proxies in front of the server. Use `1` behind a single platform proxy or load balancer, and `0` when clients connect to it directly.
+
+### Keep orders in Neon
+
+1. Create a project at [console.neon.tech](https://console.neon.tech).
+2. Click **Connect** in the Console. In the **Connect to your branch** dialog, turn off **Connection pooling** and copy the connection string. It looks like `postgresql://user:password@ep-example-123456.eu-central-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require`.
+3. Set it in the environment of the server, and keep it out of the repository:
+
+   ```bash
+   export DATABASE_URL='postgresql://user:password@ep-example-123456.eu-central-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require'
+   ```
+
+4. Start the server with `./gradlew :server:run`. It creates the `orders` table if it is missing and logs how many orders it loaded.
+
+Use the direct string, without `-pooler` in the host. This server is one long-running process with a pool of at most four connections, so Neon's pooler adds a hop and saves nothing. The pooled string also works. For another Postgres, `DATABASE_URL` can also be a `jdbc:postgresql://` URL.
+Neon suspends a database after 5 idle minutes. The server closes idle connections after about a minute so that the database can sleep, and the first request after that waits a few hundred milliseconds while it wakes. See [ADR-0010](docs/adr/ADR-0010-orders-stored-in-postgres.md).
 
 ## Test it
 
@@ -98,6 +118,8 @@ On macOS, `./gradlew :shared:iosSimulatorArm64Test` runs the shared tests on the
 `PlaceOrderUseCaseTest` runs checkout against the real backend logic with a network that can fail before sending or lose the reply. It checks that a lost reply charges once, that an unreachable server keeps the cart and key, and that a changed cart starts a fresh checkout. It also checks that a changed price updates the cart and the next tap orders once, and that a `429` stops at once and keeps the key.
 
 `ScreensTest` renders the menu, cart and order screens with Robolectric, with no emulator. It checks that controls stay on screen and readable at 200% text on a 320dp phone, that the layout uses a tablet's width, and that a screen reader gets names and states. The first run downloads an Android 15 image for Robolectric.
+
+`PostgresOrderStoreTest` runs the store against a real Postgres 18 that starts inside the test JVM, with no Docker. It restarts the backend on the same database and checks that orders, tokens, retries, the cap per number and payment expiry carry over, and that the database holds no token. The first run downloads the Postgres binaries.
 
 `SilentConnectionTest` runs the network engine the app is built with against a server that stops answering. It checks that tracking reports offline with pings on, and stays "live" with them off.
 

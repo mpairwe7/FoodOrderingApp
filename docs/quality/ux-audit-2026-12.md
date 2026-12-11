@@ -50,6 +50,8 @@ Evidence for a fixed gap points at `main` before this work (commit 7562705), and
 
 FOOD-10 to FOOD-14 above, plus: Compose UI and screenshot tests for the three screens, Baseline Profiles for cold start on low-end phones, a real MTN MoMo and Airtel Money integration (server-generated UUID v4 X-Reference-Id, callback source validation, status polling and reconciliation), persistent server storage, and Luganda and Swahili translations. Each was deferred because it needs infrastructure or accounts the demo doesn't have.
 
+Persistent server storage is done. With `DATABASE_URL` set, the server keeps orders, checkout keys and token hashes in Postgres, such as Neon, and loads them when it starts ([ADR-0010](../adr/ADR-0010-orders-stored-in-postgres.md)).
+
 ## Sources
 
 - Google Play target API level: [developer.android.com](https://developer.android.com/google/play/requirements/target-sdk), [Play Console Help](https://support.google.com/googleplay/android-developer/answer/11926878)
