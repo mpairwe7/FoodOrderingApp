@@ -44,6 +44,10 @@ android {
         // The screen tests render real layouts and strings on the JVM with Robolectric.
         unitTests.isIncludeAndroidResources = true
     }
+
+    // MigrationTestHelper reads each exported schema from assets. Robolectric sees only the variant's assets, not the
+    // test source set's, so the schemas ride in the debug APK. Release builds never include them.
+    sourceSets["debug"].assets.srcDir("$projectDir/schemas")
 }
 
 kotlin {
@@ -80,6 +84,7 @@ dependencies {
     testImplementation(libs.kotlin.test.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.room.testing)
     testImplementation(libs.androidx.compose.ui.test.junit4)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 }
