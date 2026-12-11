@@ -4,8 +4,11 @@ package me.mpairwelauben.food.shared
 interface OrderStore {
     suspend fun load(): List<StoredOrder>
 
-    /** A new order with its token and checkout key. */
+    /** A new order with its token hash and checkout key. */
     suspend fun insert(stored: StoredOrder)
+
+    /** The hash of another token issued for an order, by a retry of its checkout. */
+    suspend fun addTokenHash(orderId: String, tokenHash: String)
 
     /** A status change. [Order.version] is one above the stored one, and the store refuses anything else. */
     suspend fun update(order: Order)
@@ -14,9 +17,10 @@ interface OrderStore {
     object None : OrderStore {
         override suspend fun load() = emptyList<StoredOrder>()
         override suspend fun insert(stored: StoredOrder) {}
+        override suspend fun addTokenHash(orderId: String, tokenHash: String) {}
         override suspend fun update(order: Order) {}
     }
 }
 
-/** An order with what the backend needs to answer for it after a restart. */
-data class StoredOrder(val order: Order, val accessToken: String, val idempotencyKey: String, val fingerprint: String)
+/** An order with what the backend needs to answer for it after a restart. It holds no token, only their hashes. */
+data class StoredOrder(val order: Order, val tokenHashes: Set<String>, val idempotencyKey: String, val fingerprint: String)

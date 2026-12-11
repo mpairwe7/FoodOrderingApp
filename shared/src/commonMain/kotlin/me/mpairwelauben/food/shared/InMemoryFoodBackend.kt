@@ -7,7 +7,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 sealed interface PlaceResult {
-    /** [created] is false when the idempotency key matched an earlier, identical request. */
+    /**
+     * [created] is false when the idempotency key matched an earlier, identical request. That retry gets a new
+     * [accessToken], because only hashes are kept, and every token issued for the order keeps working.
+     */
     data class Placed(val order: Order, val accessToken: String, val created: Boolean) : PlaceResult
     data class Rejected(val problem: OrderProblem) : PlaceResult
 }
@@ -30,19 +33,21 @@ sealed interface CancelResult {
  *
  * Every change is written to [store] first, under the same lock. If that write fails, nothing changes here and the
  * exception reaches the caller, so a retry with the same idempotency key is safe. Call [restore] once, before serving.
+ * Access tokens are kept only as [hashToken] of the token, so reading the store doesn't let anyone act as the customer.
  */
 class InMemoryFoodBackend(
     private val menu: List<MenuItem> = SampleMenu.items,
     private val clock: () -> Long,
     private val newId: () -> String,
     private val newToken: () -> String,
+    private val hashToken: (String) -> String = { it },
     private val paymentWindowMillis: Long = DEFAULT_PAYMENT_WINDOW_MILLIS,
     private val store: OrderStore = OrderStore.None,
 ) {
     private val mutex = Mutex()
     private val menuById = menu.associateBy { it.id }
     private val orders = mutableMapOf<String, Order>()
-    private val tokens = mutableMapOf<String, String>() // order id -> access token
+    private val tokenHashes = mutableMapOf<String, MutableSet<String>>() // order id -> hashes of the tokens issued for it
     private val checkouts = mutableMapOf<String, Pair<String, String>>() // key -> (request fingerprint, order id)
     private val live = mutableMapOf<String, MutableStateFlow<Order>>() // order id -> its latest state
 
@@ -55,7 +60,7 @@ class InMemoryFoodBackend(
 
     /** The order, but only for the holder of its access token. Unknown id and wrong token look the same. */
     suspend fun order(id: String, accessToken: String?): Order? = mutex.withLock {
-        if (accessToken == null || tokens[id] != accessToken) return@withLock null
+        if (!holds(id, accessToken)) return@withLock null
         current(id)
     }
 
@@ -65,7 +70,7 @@ class InMemoryFoodBackend(
      * state out of a shared buffer.
      */
     suspend fun watch(id: String, accessToken: String?): StateFlow<Order>? = mutex.withLock {
-        if (accessToken == null || tokens[id] != accessToken) return@withLock null
+        if (!holds(id, accessToken)) return@withLock null
         current(id)
         live.getValue(id).asStateFlow()
     }
@@ -77,7 +82,7 @@ class InMemoryFoodBackend(
 
     /** Cancels an order whose payment hasn't been approved yet. */
     suspend fun cancel(id: String, accessToken: String?): CancelResult = mutex.withLock {
-        if (accessToken == null || tokens[id] != accessToken) return@withLock CancelResult.NotFound
+        if (!holds(id, accessToken)) return@withLock CancelResult.NotFound
         val order = current(id)!!
         if (order.status != OrderStatus.AWAITING_PAYMENT) return@withLock CancelResult.TooLate(order)
         CancelResult.Cancelled(move(order, OrderStatus.CANCELLED))
@@ -91,7 +96,12 @@ class InMemoryFoodBackend(
 
         checkouts[request.idempotencyKey]?.let { (seenFingerprint, orderId) ->
             return@withLock if (seenFingerprint == fingerprint) {
-                PlaceResult.Placed(current(orderId)!!, tokens.getValue(orderId), created = false)
+                val order = current(orderId)!!
+                val token = newToken()
+                val hash = hashToken(token)
+                store.addTokenHash(orderId, hash)
+                tokenHashes.getValue(orderId) += hash
+                PlaceResult.Placed(order, token, created = false)
             } else {
                 val problem = OrderProblem(OrderProblem.Reason.KEY_REUSED, "This checkout was already used for a different order", OrderProblem.Code.KEY_REUSED)
                 PlaceResult.Rejected(problem)
@@ -137,10 +147,11 @@ class InMemoryFoodBackend(
             payBy = now + paymentWindowMillis,
         )
 
-        val stored = StoredOrder(order, newToken(), request.idempotencyKey, fingerprint)
+        val token = newToken()
+        val stored = StoredOrder(order, setOf(hashToken(token)), request.idempotencyKey, fingerprint)
         store.insert(stored)
         remember(stored)
-        PlaceResult.Placed(order, stored.accessToken, created = true)
+        PlaceResult.Placed(order, token, created = true)
     }
 
     /** Moves an order on. Returns null for an unknown order or a jump [OrderFlow] doesn't allow. */
@@ -156,6 +167,9 @@ class InMemoryFoodBackend(
         return if (isStale(order)) move(order, OrderStatus.PAYMENT_EXPIRED) else order
     }
 
+    private fun holds(id: String, accessToken: String?) =
+        accessToken != null && tokenHashes[id]?.contains(hashToken(accessToken)) == true
+
     private fun isStale(order: Order) =
         order.status == OrderStatus.AWAITING_PAYMENT && clock() - order.updatedAt >= paymentWindowMillis
 
@@ -169,7 +183,7 @@ class InMemoryFoodBackend(
     private fun remember(stored: StoredOrder) {
         val order = stored.order
         orders[order.id] = order
-        tokens[order.id] = stored.accessToken
+        tokenHashes[order.id] = stored.tokenHashes.toMutableSet()
         checkouts[stored.idempotencyKey] = stored.fingerprint to order.id
         live[order.id] = MutableStateFlow(order)
     }

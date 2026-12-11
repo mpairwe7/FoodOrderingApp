@@ -11,12 +11,13 @@ import kotlinx.coroutines.test.runTest
 
 class InMemoryFoodBackendTest {
     private var nextId = 0
+    private var nextToken = 0
     private var now = 1_000L
     private val window = 300_000L
     private val backend = InMemoryFoodBackend(
         clock = { now },
         newId = { "order-${++nextId}" },
-        newToken = { "token-$nextId" },
+        newToken = { "token-${++nextToken}" },
         paymentWindowMillis = window,
     )
 
@@ -47,7 +48,8 @@ class InMemoryFoodBackendTest {
         assertTrue(first.created)
         assertFalse(retry.created)
         assertEquals(first.order.id, retry.order.id)
-        assertEquals(first.accessToken, retry.accessToken, "the retry gets the same token back")
+        assertEquals(first.order, backend.order(first.order.id, retry.accessToken), "the retry gets a token that works")
+        assertEquals(first.order, backend.order(first.order.id, first.accessToken), "and the first token still works")
     }
 
     @Test
@@ -224,7 +226,7 @@ class InMemoryFoodBackendTest {
     fun aChangeTheStoreCannotSaveIsNotMadeAndARetryMakesItOnce() = runTest {
         val store = FlakyStore()
         val backend = InMemoryFoodBackend(
-            clock = { now }, newId = { "order-${++nextId}" }, newToken = { "token-$nextId" }, paymentWindowMillis = window, store = store,
+            clock = { now }, newId = { "order-${++nextId}" }, newToken = { "token-${++nextToken}" }, paymentWindowMillis = window, store = store,
         )
 
         store.down = true
@@ -232,6 +234,11 @@ class InMemoryFoodBackendTest {
         store.down = false
         val placed = assertIs<PlaceResult.Placed>(backend.place(request()))
         assertTrue(placed.created, "the failed attempt left no order behind for the key")
+        store.down = true
+        assertFailsWith<IllegalStateException> { backend.place(request()) }
+        store.down = false
+        val retry = assertIs<PlaceResult.Placed>(backend.place(request()))
+        assertEquals(setOf(placed.accessToken, retry.accessToken), store.saved.getValue(placed.order.id).tokenHashes, "only the saved retry added a token")
 
         val states = backend.watch(placed.order.id, placed.accessToken)!!
         store.down = true
@@ -257,6 +264,11 @@ class InMemoryFoodBackendTest {
         override suspend fun insert(stored: StoredOrder) {
             check(!down) { "store is down" }
             saved[stored.order.id] = stored
+        }
+
+        override suspend fun addTokenHash(orderId: String, tokenHash: String) {
+            check(!down) { "store is down" }
+            saved[orderId] = saved.getValue(orderId).let { it.copy(tokenHashes = it.tokenHashes + tokenHash) }
         }
 
         override suspend fun update(order: Order) {
