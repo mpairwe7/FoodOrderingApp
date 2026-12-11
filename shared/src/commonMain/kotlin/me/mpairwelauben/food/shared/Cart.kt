@@ -1,5 +1,7 @@
 package me.mpairwelauben.food.shared
 
+import kotlinx.serialization.Serializable
+
 data class CartLine(val itemId: String, val name: String, val unitPrice: Ugx, val quantity: Int) {
     val total: Ugx get() = unitPrice * quantity
 }
@@ -52,6 +54,7 @@ data class Cart(val lines: List<CartLine> = emptyList()) {
     }
 }
 
+@Serializable
 data class PriceQuote(val subtotal: Ugx, val delivery: Ugx) {
     val total: Ugx get() = subtotal + delivery
 }

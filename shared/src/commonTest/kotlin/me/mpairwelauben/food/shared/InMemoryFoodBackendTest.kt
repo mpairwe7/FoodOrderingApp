@@ -94,6 +94,14 @@ class InMemoryFoodBackendTest {
     fun aDishNoLongerOnTheMenuIsRefusedAsNotOnMenu() = assertRefused(OrderProblem.Code.NOT_ON_MENU, request(lines = listOf("pizza" to 1)))
 
     @Test
+    fun aDishNoLongerOnTheMenuIsNamedByItsId() = runTest {
+        val problem = assertIs<PlaceResult.Rejected>(backend.place(request(lines = listOf("rolex" to 1, "pizza" to 1)))).problem
+
+        assertEquals(OrderProblem.Code.NOT_ON_MENU, problem.code)
+        assertEquals("pizza", problem.itemId)
+    }
+
+    @Test
     fun aQuantityOutsideTheLimitsIsRefusedAsBadQuantity() = assertRefused(OrderProblem.Code.BAD_QUANTITY, request(lines = listOf("rolex" to 0)))
 
     @Test
@@ -102,6 +110,7 @@ class InMemoryFoodBackendTest {
 
         assertEquals(OrderProblem.Code.SOLD_OUT, problem.code)
         assertEquals("Kikomando", problem.itemName)
+        assertEquals("kikomando", problem.itemId)
     }
 
     @Test
@@ -189,7 +198,29 @@ class InMemoryFoodBackendTest {
         assertEquals(OrderProblem.Code.PRICE_CHANGED, problem.code)
         assertEquals(OrderProblem.Reason.INVALID_ORDER, problem.reason)
         assertEquals(listOf(OrderLine("rolex", "Rolex", 2, Ugx(4_000)), OrderLine("tea", "African tea", 1, Ugx(2_500))), problem.lines)
+        assertEquals(PriceQuote(Ugx(10_500), Pricing.DELIVERY_FEE), problem.quote)
         assertEquals(0, nextId, "no order was created")
+    }
+
+    @Test
+    fun aRefusedTotalCarriesTheServersQuoteWhenItsDeliveryFeeDiffersFromTheApps() = runTest {
+        val backend = InMemoryFoodBackend(
+            clock = { now }, newId = { "order-${++nextId}" }, newToken = { "token" }, pricing = { PriceQuote(it, Ugx(3_500)) },
+        )
+
+        val problem = assertIs<PlaceResult.Rejected>(backend.place(request(expectedTotal = Pricing.quote(Ugx(8_000)).total))).problem
+
+        assertEquals(PriceQuote(Ugx(8_000), Ugx(3_500)), problem.quote)
+        assertEquals(Ugx(11_500), assertIs<PlaceResult.Placed>(backend.place(request(expectedTotal = Ugx(11_500)))).order.total)
+    }
+
+    @Test
+    fun theTotalIsCheckedBeforeTheCapOnPaymentRequests() = runTest {
+        repeat(InMemoryFoodBackend.MAX_PROMPTS_PER_NUMBER) { placed(request(key = "k$it")) }
+
+        val problem = assertIs<PlaceResult.Rejected>(backend.place(request(key = "stale", expectedTotal = Ugx(1)))).problem
+
+        assertEquals(OrderProblem.Code.PRICE_CHANGED, problem.code)
     }
 
     @Test

@@ -47,6 +47,10 @@ data class OrderProblem(
     val itemName: String? = null,
     /** The server's price for every line asked for, for [Code.PRICE_CHANGED]. */
     val lines: List<OrderLine>? = null,
+    /** The dish, for [Code.NOT_ON_MENU] and [Code.SOLD_OUT]. */
+    val itemId: String? = null,
+    /** The server's subtotal and delivery for [lines], for [Code.PRICE_CHANGED]. */
+    val quote: PriceQuote? = null,
 ) {
     @Serializable
     enum class Reason { INVALID_ORDER, KEY_REUSED }

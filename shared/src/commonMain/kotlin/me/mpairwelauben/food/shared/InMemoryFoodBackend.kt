@@ -43,6 +43,7 @@ class InMemoryFoodBackend(
     private val hashToken: (String) -> String = { it },
     private val paymentWindowMillis: Long = DEFAULT_PAYMENT_WINDOW_MILLIS,
     private val store: OrderStore = OrderStore.None,
+    private val pricing: (Ugx) -> PriceQuote = Pricing::quote,
 ) {
     private val mutex = Mutex()
     private val menuById = menu.associateBy { it.id }
@@ -121,17 +122,17 @@ class InMemoryFoodBackend(
 
         val lines = request.lines.map { requested ->
             val item = menuById[requested.itemId]
-                ?: return@withLock invalid(OrderProblem.Code.NOT_ON_MENU, "An item in your cart is no longer on the menu")
-            if (!item.available) return@withLock invalid(OrderProblem.Code.SOLD_OUT, "${item.name} is sold out", itemName = item.name)
+                ?: return@withLock invalid(OrderProblem.Code.NOT_ON_MENU, "An item in your cart is no longer on the menu", itemId = requested.itemId)
+            if (!item.available) return@withLock invalid(OrderProblem.Code.SOLD_OUT, "${item.name} is sold out", itemId = item.id, itemName = item.name)
             if (requested.quantity !in 1..Cart.MAX_QUANTITY) {
                 return@withLock invalid(OrderProblem.Code.BAD_QUANTITY, "Quantities must be 1 to ${Cart.MAX_QUANTITY}")
             }
             OrderLine(item.id, item.name, requested.quantity, item.price)
         }
-        val quote = Pricing.quote(lines.fold(Ugx.ZERO) { sum, line -> sum + line.unitPrice * line.quantity })
+        val quote = pricing(lines.fold(Ugx.ZERO) { sum, line -> sum + line.unitPrice * line.quantity })
         // The customer approves the prompt's amount, so it must be the one they saw. A refusal here sends no prompt.
         if (request.expectedTotal != null && request.expectedTotal != quote.total) {
-            return@withLock invalid(OrderProblem.Code.PRICE_CHANGED, "Prices have changed. The total is now ${quote.total.format()}", lines = lines)
+            return@withLock invalid(OrderProblem.Code.PRICE_CHANGED, "Prices have changed. The total is now ${quote.total.format()}", lines = lines, quote = quote)
         }
         // Anyone can type anyone's number at checkout, so a number gets only a few prompts per payment window.
         // Cancelled and paid orders count too: each one sent a prompt, and cancelling must not buy another.
@@ -188,8 +189,14 @@ class InMemoryFoodBackend(
         live[order.id] = MutableStateFlow(order)
     }
 
-    private fun invalid(code: OrderProblem.Code, message: String, itemName: String? = null, lines: List<OrderLine>? = null) =
-        PlaceResult.Rejected(OrderProblem(OrderProblem.Reason.INVALID_ORDER, message, code, itemName, lines))
+    private fun invalid(
+        code: OrderProblem.Code,
+        message: String,
+        itemId: String? = null,
+        itemName: String? = null,
+        lines: List<OrderLine>? = null,
+        quote: PriceQuote? = null,
+    ) = PlaceResult.Rejected(OrderProblem(OrderProblem.Reason.INVALID_ORDER, message, code, itemName, lines, itemId, quote))
 
     companion object {
         /** MTN advises capping how long a payment request is chased; five minutes covers a slow USSD approval. */
