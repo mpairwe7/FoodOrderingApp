@@ -38,7 +38,7 @@ If a price changed since the menu was saved, or the server's delivery fee differ
 **Only the customer can read their order.** Placing an order returns a random access token to that client only. Reading the order or tracking it needs `Authorization: Bearer <token>`, and a wrong token looks exactly like an unknown order. An order id that leaks through a URL or a log reveals nothing.
 The server keeps only a hash of each token and of each checkout key. A copy of its database can't be used to track or cancel an order, or replayed to get a token for one. A retry of the same checkout gets a new token, and every token issued for the order works.
 
-**Orders survive a restart.** With `DATABASE_URL` set, the server writes each order, status change, checkout key and token hash to Postgres before anyone sees the change, and loads them all when it starts. If the write fails, the request fails and nothing changes, so the app's retry with the same key is safe. If the write landed but its reply was lost, the next request for that order or checkout reads the database and carries on from what it holds.
+**Orders survive a restart.** With `DATABASE_URL` set, the server writes each order, status change, checkout key and token hash to Postgres before anyone sees the change, and loads them all when it starts. If the write fails, the request fails and nothing changes, so the app's retry with the same key is safe. If the write landed but its reply was lost, the next change to that order, or the next attempt of that checkout, reads the database and carries on from what it holds. Until then, reading or tracking the order shows it as the server last saw it. If the database can't say whether a checkout's order was saved, the server asks it again on the checkout's next attempt, before any check that could refuse the checkout.
 Run one server instance only, because each one keeps the orders in memory and locks them in its own process. Deploy by stopping the old instance before starting the new one, such as with a `Recreate` strategy. A new instance loads the orders once, when it starts, so it wouldn't know an order the old one took after that.
 
 **The order status is a state machine.** `OrderFlow` lists which status may follow which (awaiting payment, paid, preparing, out for delivery, delivered, or payment failed or cancelled). Illegal jumps, such as delivered before paid, are refused on the server.
@@ -112,9 +112,10 @@ To check the number, send the server's first order request yourself, with no `X-
 
 4. Start the server with `./gradlew :server:run`. It creates the `orders` table if it is missing and logs how many orders it loaded.
 
-Use the direct string, without `-pooler` in the host. This server is one long-running process with a pool of at most four connections, so Neon's pooler adds a hop and saves nothing. The pooled string also works. For another Postgres, `DATABASE_URL` can also be a `jdbc:postgresql://` URL.
+Use the direct string, without `-pooler` in the host. This server is one long-running process with a pool of at most four connections, so Neon's pooler adds a hop and saves nothing. The pooler may also run a query on a connection that never received the server's `statement_timeout`. The pooled string still works. For another Postgres, `DATABASE_URL` can also be a `jdbc:postgresql://` URL.
 Neon suspends a database after 5 idle minutes. The server closes idle connections after about a minute so that the database can sleep, and the first request after that waits a few hundred milliseconds while it wakes. See [ADR-0010](docs/adr/ADR-0010-orders-stored-in-postgres.md).
-A database call that gets no reply fails after 30 seconds. `GET /health` answers 503 when the server's lock isn't free within 5 seconds, so point the platform's health check at it.
+Postgres cancels a statement after 20 seconds, and a database call that gets no reply fails after 30 seconds.
+`GET /health` answers at once. It answers 503 only when a database call has run for more than 45 seconds, longer than its timeouts allow. Only a stuck call runs that long, and a restart frees it. A slow or unreachable database doesn't fail the check. A restart wouldn't bring the database back, and the server can't start without it. Point the platform's health check at `GET /health` with a timeout of at least 2 seconds and a failure threshold of 3, for example.
 
 ## Test it
 
@@ -130,7 +131,7 @@ On macOS, `./gradlew :shared:iosSimulatorArm64Test` runs the shared tests on the
 
 `FoodDatabaseMigrationTest` writes rows into a database from each earlier version of the app, migrates it, and reads the rows back. It checks every result against the schema Room exported to `app/schemas`, and opens old databases through the app's own builder. It runs with Robolectric too, so the debug build carries the schemas as assets.
 
-`PostgresOrderStoreTest` runs the store against a real Postgres 18 that starts inside the test JVM, with no Docker. It restarts the backend on the same database and checks that orders, tokens, retries, the cap per number and payment expiry carry over, and that the database holds no token or checkout key. One test waits 30 seconds for the database driver's socket timeout. The first run downloads the Postgres binaries.
+`PostgresOrderStoreTest` runs the store against a real Postgres 18 that starts inside the test JVM, with no Docker. It restarts the backend on the same database and checks that orders, tokens, retries, the cap per number and payment expiry carry over, and that the database holds no token or checkout key. Two tests hold a row lock until a timeout fires, the driver's socket timeout after 2 seconds and Postgres's statement timeout after 1. The first run downloads the Postgres binaries.
 
 `SilentConnectionTest` runs the network engine the app is built with against a server that stops answering. It checks that tracking reports offline with pings on, and stays "live" with them off.
 
