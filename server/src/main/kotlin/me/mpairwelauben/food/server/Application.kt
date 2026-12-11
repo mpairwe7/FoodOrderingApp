@@ -33,6 +33,7 @@ import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.UUID
 import kotlin.time.Duration.Companion.minutes
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.consumeEach
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -112,6 +113,8 @@ fun Application.module(
                 // A database that is out of reach for a while must not stop the sweeper for good.
                 try {
                     backend.expireStalePayments()
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     log.warn("Couldn't expire stale payment requests", e)
                 }
