@@ -5,7 +5,7 @@ import kotlin.jvm.JvmInline
 /**
  * Where the rider should go. Kampala addresses are often landmarks ("opposite Shell, Ntinda"), so this is free
  * text, trimmed and length-checked rather than parsed into fields. Line breaks and tabs become spaces, and any other
- * control character is refused: no rider needs one, and Postgres can't store a zero byte.
+ * control character is refused. No rider needs one, and Postgres can't store a zero byte.
  */
 @JvmInline
 value class DeliveryAddress private constructor(val value: String) {

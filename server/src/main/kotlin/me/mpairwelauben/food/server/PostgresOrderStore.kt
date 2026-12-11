@@ -123,7 +123,7 @@ class PostgresOrderStore(settings: DatabaseSettings) : OrderStore, AutoCloseable
     }
 
     // A statement that started runs to the end and its result reaches the caller, even if the caller was cancelled
-    // meanwhile, so memory never misses a change the database made. NonCancellable goes outside the switch to IO:
+    // meanwhile, so memory never misses a change the database made. NonCancellable goes outside the switch to IO, because
     // withContext(Dispatchers.IO + NonCancellable) would still drop the result on the way back to a cancelled caller.
     private suspend fun <T> withConnection(block: (Connection) -> T): T =
         withContext(NonCancellable) { withContext(Dispatchers.IO) { pool.connection.use(block) } }

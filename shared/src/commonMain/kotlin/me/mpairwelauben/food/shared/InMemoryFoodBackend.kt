@@ -116,7 +116,7 @@ class InMemoryFoodBackend(
     suspend fun place(request: PlaceOrderRequest): PlaceResult = mutex.withLock {
         val keyHash = hashToken(request.idempotencyKey)
         val address = DeliveryAddress.parse(request.deliveryAddress)
-        // Stored with each order. Changing the formula needs a data migration: otherwise a retry across the deploy
+        // Stored with each order, so changing the formula needs a data migration. Without one, a retry across the deploy
         // gets 409, the app starts a fresh checkout, and an order whose reply was lost is placed a second time.
         val fingerprint = request.lines.sortedBy { it.itemId }.joinToString { "${it.itemId}x${it.quantity}" } +
             "|" + (MobileMoneyNumber.parse(request.payerPhone)?.e164 ?: request.payerPhone) +
@@ -188,7 +188,7 @@ class InMemoryFoodBackend(
         move(current, to).takeIf { it.status == to }
     }
 
-    /** Answers a checkout key seen before: its order with a new token for the same request, or KEY_REUSED. */
+    /** Answers a checkout key seen before. The same request gets its order with a new token, and any other KEY_REUSED. */
     private suspend fun replay(keyHash: String, fingerprint: String): PlaceResult {
         val (seenFingerprint, orderId) = checkouts.getValue(keyHash)
         if (seenFingerprint != fingerprint) {
