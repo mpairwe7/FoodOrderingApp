@@ -253,6 +253,10 @@ class InMemoryFoodBackendTest {
         assertEquals(now + window, placed().order.payBy)
     }
 
+    @Test
+    fun aDeliveryAddressWithAControlCharacterIsRefusedAsAddress() =
+        assertRefused(OrderProblem.Code.ADDRESS, request(address = "Plot 12, Ntinda\u0000"))
+
     private fun backendOn(store: OrderStore) = InMemoryFoodBackend(
         clock = { now }, newId = { "order-${++nextId}" }, newToken = { "token-${++nextToken}" }, paymentWindowMillis = window, store = store,
     )
