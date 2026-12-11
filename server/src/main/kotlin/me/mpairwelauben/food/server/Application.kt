@@ -10,11 +10,10 @@ import io.ktor.server.application.log
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
-import io.ktor.server.plugins.forwardedheaders.XForwardedHeaders
-import io.ktor.server.plugins.origin
 import io.ktor.server.plugins.ratelimit.RateLimit
 import io.ktor.server.plugins.ratelimit.RateLimitName
 import io.ktor.server.plugins.ratelimit.rateLimit
+import io.ktor.server.request.ApplicationRequest
 import io.ktor.server.request.receive
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
@@ -32,6 +31,7 @@ import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.consumeEach
@@ -76,8 +76,8 @@ fun Application.module(
     simulateKitchen: Boolean = true,
     sweepPayments: Boolean = true,
     /**
-     * How many proxies in front of the server append to X-Forwarded-For, or 0 when clients connect directly. Unknown (null)
-     * turns the per-address limit off, because guessing wrong would put every customer in one proxy's bucket.
+     * How many X-Forwarded-For entries the platform's proxies append to each request, or 0 when clients connect directly.
+     * Unknown (null) turns the per-address limit off, because guessing wrong would put every customer in one proxy's bucket.
      */
     trustedProxyHops: Int? = null,
     ordersPerMinute: Int = 30,
@@ -88,13 +88,11 @@ fun Application.module(
     if (trustedProxyHops == null) {
         log.info("The per-address limit on POST /orders is off. Set TRUSTED_PROXY_HOPS to turn it on. The per-number cap still applies.")
     } else {
-        // Each trusted proxy appends the address it saw. Entries before those are written by the client and can be forged.
-        if (trustedProxyHops > 0) install(XForwardedHeaders) { skipLastProxies(trustedProxyHops - 1) }
         install(RateLimit) {
             // Carriers put many customers behind one address, so the limit is high enough to stop only a flood.
             register(ORDERS) {
                 rateLimiter(limit = ordersPerMinute, refillPeriod = 1.minutes)
-                requestKey { call -> clientKey(call.request.origin.remoteAddress) }
+                requestKey { call -> clientKey(call.request.clientAddress(trustedProxyHops)) }
             }
         }
     }
@@ -127,8 +125,10 @@ fun Application.module(
 
         get("/menu") { call.respond(backend.menu()) }
 
+        val firstOrder = AtomicBoolean(true)
         val placeOrder: Route.() -> Unit = {
             post("/orders") {
+                if (firstOrder.getAndSet(false)) log.info(forwardedForReport(call.request.forwardedFor().size, trustedProxyHops))
                 when (val result = backend.place(call.receive<PlaceOrderRequest>())) {
                     is PlaceResult.Placed -> {
                         if (result.created && simulateKitchen) kitchen.cook(result.order)
@@ -186,8 +186,44 @@ fun Application.module(
 
 private val ORDERS = RateLimitName("orders")
 
-/** One device can use any address in its IPv6 /64, so the /64 is the client. An IPv4 address is kept whole. */
-private fun clientKey(address: String): String {
+/**
+ * Every X-Forwarded-For entry, in order. Some proxies add a header line of their own after the client's instead of
+ * extending it, so every line counts.
+ */
+private fun ApplicationRequest.forwardedFor(): List<String> =
+    headers.getAll(HttpHeaders.XForwardedFor).orEmpty().flatMap { it.split(',') }.map { it.trim() }.filter { it.isNotEmpty() }
+
+/**
+ * The index of the client's entry, the first of the [hops] entries the platform's proxies appended. Entries before it are
+ * written by the client and can be forged. Null when there are fewer, because the request didn't come through those proxies.
+ */
+private fun clientEntry(entries: Int, hops: Int): Int? = (entries - hops).takeIf { hops > 0 && it >= 0 }
+
+private fun ApplicationRequest.clientAddress(hops: Int): String {
+    val entries = forwardedFor()
+    return clientEntry(entries.size, hops)?.let { entries[it] } ?: local.remoteAddress
+}
+
+/** Lets the operator check TRUSTED_PROXY_HOPS against what the platform's proxies send. It names no address. */
+private fun forwardedForReport(entries: Int, hops: Int?): String {
+    val used = if (hops == null) {
+        "TRUSTED_PROXY_HOPS is unset, so the per-address limit is off"
+    } else {
+        "With TRUSTED_PROXY_HOPS=$hops the per-address limit uses " + (clientEntry(entries, hops)?.let { "entry ${it + 1}" } ?: "the connection's address")
+    }
+    return "X-Forwarded-For entries on the first POST /orders: $entries. $used."
+}
+
+/**
+ * One device can use any address in its IPv6 /64, so the /64 is the client. An IPv4 address is kept whole.
+ * A port is dropped, or every connection would be a client of its own.
+ */
+private fun clientKey(entry: String): String {
+    val address = when {
+        entry.startsWith('[') -> entry.substring(1).substringBefore(']')
+        entry.count { it == ':' } == 1 -> entry.substringBefore(':')
+        else -> entry
+    }
     if (':' !in address) return address
     // Inside brackets InetAddress parses a literal or fails. It never looks the text up in DNS.
     val bytes = try {

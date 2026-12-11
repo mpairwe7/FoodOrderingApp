@@ -1,5 +1,9 @@
 package me.mpairwelauben.food.server
 
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
+import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -8,8 +12,11 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.netty.Netty
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
+import java.net.Socket
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -20,6 +27,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.mpairwelauben.food.shared.ApiException
 import me.mpairwelauben.food.shared.ConnectionState
@@ -37,6 +45,7 @@ import me.mpairwelauben.food.shared.RequestedLine
 import me.mpairwelauben.food.shared.Tracking
 import me.mpairwelauben.food.shared.Ugx
 import me.mpairwelauben.food.shared.createFoodHttpClient
+import org.slf4j.LoggerFactory
 
 class ServerTest {
     private var nextId = 0
@@ -90,6 +99,99 @@ class ServerTest {
 
         assertTrue(order("203.0.113.1").isSuccess())
         assertEquals(HttpStatusCode.TooManyRequests, order("198.51.100.7, 203.0.113.1"))
+    }
+
+    @Test
+    fun `on Netty, a forged X-Forwarded-For line before the proxy's own line doesn't give a client a fresh limit`() {
+        val server = embeddedServer(Netty, port = 0, host = "127.0.0.1") {
+            module(backend, simulateKitchen = false, sweepPayments = false, trustedProxyHops = 1, ordersPerMinute = 1)
+        }.start()
+        try {
+            val port = runBlocking { server.engine.resolvedConnectors().first().port }
+            // The Ktor client joins repeated header values into one line, so this writes the request by hand.
+            fun order(vararg forwardedFor: String): Int = Socket("127.0.0.1", port).use { socket ->
+                val body = FoodJson.encodeToString(PlaceOrderRequest.serializer(), request).toByteArray()
+                val head = "POST /orders HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\n" +
+                    forwardedFor.joinToString("") { "X-Forwarded-For: $it\r\n" } + "Content-Length: ${body.size}\r\n\r\n"
+                socket.getOutputStream().write(head.toByteArray() + body)
+                socket.getInputStream().bufferedReader().readLine().split(" ")[1].toInt()
+            }
+
+            assertEquals(201, order("198.51.100.7", "203.0.113.1"))
+            assertEquals(429, order("198.51.100.8", "203.0.113.1"), "the proxy's line names the client")
+        } finally {
+            server.stop(0, 0)
+        }
+    }
+
+    @Test
+    fun `behind proxies that append two entries the client is the first of the two`() = testApplication {
+        api(ordersPerMinute = 1, trustedProxyHops = 2)
+
+        assertTrue(order("203.0.113.1, 10.0.0.1").isSuccess())
+        assertEquals(HttpStatusCode.TooManyRequests, order("198.51.100.7, 203.0.113.1, 10.0.0.2"))
+        assertTrue(order("203.0.113.2, 10.0.0.1").isSuccess(), "another client behind the same load balancer")
+    }
+
+    @Test
+    fun `fewer X-Forwarded-For entries than proxies means the request skipped them, so it is keyed on the connection`() = testApplication {
+        api(ordersPerMinute = 1, trustedProxyHops = 2)
+
+        assertTrue(order("203.0.113.1").isSuccess())
+        assertEquals(HttpStatusCode.TooManyRequests, order("198.51.100.7"), "a client can't name its own key")
+    }
+
+    @Test
+    fun `a port after a forwarded IPv4 address is not part of the client's key`() = testApplication {
+        api(ordersPerMinute = 1, trustedProxyHops = 1)
+
+        assertTrue(order("203.0.113.1:5678").isSuccess())
+        assertEquals(HttpStatusCode.TooManyRequests, order("203.0.113.1:5679"))
+        assertTrue(order("203.0.113.2:5678").isSuccess(), "another client")
+    }
+
+    @Test
+    fun `a bracketed IPv6 address with a port is keyed on its slash-64`() = testApplication {
+        api(ordersPerMinute = 1, trustedProxyHops = 1)
+
+        assertTrue(order("[2001:db8:1:2::1]:443").isSuccess())
+        assertEquals(HttpStatusCode.TooManyRequests, order("[2001:db8:1:2::1]:8443"))
+        assertEquals(HttpStatusCode.TooManyRequests, order("2001:db8:1:2::2"), "the same /64 without brackets or a port")
+        assertTrue(order("[2001:db8:1:3::1]:443").isSuccess(), "the next /64")
+    }
+
+    @Test
+    fun `forwarded port, host and proto headers from a client don't break a request`() = testApplication {
+        api(trustedProxyHops = 1)
+
+        val menu = client.get("/menu") {
+            header("X-Forwarded-Port", "x")
+            header(HttpHeaders.XForwardedHost, "evil.example")
+            header(HttpHeaders.XForwardedProto, "gopher")
+        }
+
+        assertEquals(HttpStatusCode.OK, menu.status)
+    }
+
+    @Test
+    fun `the first order request logs how many X-Forwarded-For entries arrived and which one is used, and no address`() {
+        val root = LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME) as Logger
+        val logged = ListAppender<ILoggingEvent>().apply { start() }
+        root.addAppender(logged)
+        try {
+            testApplication {
+                api(trustedProxyHops = 1)
+                order("198.51.100.7, 203.0.113.1, 192.0.2.9")
+                order("203.0.113.2")
+            }
+        } finally {
+            root.detachAppender(logged)
+        }
+
+        val report = logged.list.map { it.formattedMessage }.filter { "X-Forwarded-For" in it }
+        assertEquals(1, report.size, "logged once: $report")
+        assertTrue("POST /orders: 3." in report.single() && "uses entry 3" in report.single(), report.single())
+        assertTrue(listOf("198.51", "203.0", "192.0").none { it in report.single() }, report.single())
     }
 
     @Test
