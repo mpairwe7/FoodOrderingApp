@@ -170,13 +170,13 @@ class PostgresOrderStoreTest {
 
         afterStart { backend ->
             for (key in listOf(keyHash, fingerprint, body.id)) {
+                now += window // so that the cap per number can't be what refuses the replay
                 val replay = PlaceOrderRequest(key, body.lines.map { RequestedLine(it.itemId, it.quantity) }, body.payer, body.deliveryAddress)
-                val answer = backend.place(replay)
+                val answer = assertIs<PlaceResult.Placed>(backend.place(replay), "replayed with $key")
 
-                if (answer is PlaceResult.Placed) {
-                    assertNotEquals(placed.order.id, answer.order.id, "replayed with $key")
-                    assertNull(backend.order(placed.order.id, answer.accessToken), "replayed with $key")
-                }
+                assertTrue(answer.created, "replayed with $key")
+                assertNotEquals(placed.order.id, answer.order.id, "replayed with $key")
+                assertNull(backend.order(placed.order.id, answer.accessToken), "replayed with $key")
             }
         }
     }
